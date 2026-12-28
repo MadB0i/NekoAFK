@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { AntigravityBridge, LineBuffer } from '../integrations/antigravity/nekoafk-antigravity.mjs';
 import { mapClaudeHookEvent } from '../integrations/claudecode/nekoafk-claude.mjs';
+import { mapCursorHookEvent } from '../integrations/cursor/nekoafk-cursor.mjs';
+import { mapCodexHookEvent } from '../integrations/codex/nekoafk-codex.mjs';
 
 test('LineBuffer reassembles split JSONL chunks cleanly', () => {
   const buf = new LineBuffer();
@@ -127,4 +129,48 @@ test('Claude Code hook mapper emits sanitized events without leaking prompts or 
     cwd: process.cwd()
   });
   assert.equal(stop.kind, 'claimed');
+});
+
+test('Cursor and Codex hook mappers emit sanitized events without leaking secrets', () => {
+  const cursorEdit = mapCursorHookEvent({
+    conversation_id: 'cur-1',
+    workspace_roots: [process.cwd()],
+    file_path: 'PRIVATE/secret.ts'
+  }, 'afterFileEdit');
+  assert.equal(cursorEdit.kind, 'editing');
+  assert.ok(!JSON.stringify(cursorEdit).includes('PRIVATE'));
+
+  const cursorShell = mapCursorHookEvent({
+    conversation_id: 'cur-1',
+    workspace_roots: [process.cwd()],
+    command: 'cargo test --secret=XYZ',
+    exit_code: 1
+  }, 'afterShellExecution');
+  assert.equal(cursorShell.kind, 'failure');
+  assert.equal(cursorShell.fields.testing, true);
+  assert.equal(cursorShell.fields.exit_code, 1);
+  assert.ok(!JSON.stringify(cursorShell).includes('XYZ'));
+
+  const cursorStop = mapCursorHookEvent({ conversation_id: 'cur-1', status: 'completed' }, 'stop');
+  assert.equal(cursorStop.kind, 'claimed');
+
+  const codexPerm = mapCodexHookEvent({
+    hook_event_name: 'PermissionRequest',
+    session_id: 'cdx-9',
+    cwd: process.cwd(),
+    tool_name: 'Bash',
+    tool_input: { command: 'rm -rf PRIVATE' }
+  });
+  assert.equal(codexPerm.kind, 'permission');
+  assert.ok(!JSON.stringify(codexPerm).includes('PRIVATE'));
+
+  const codexNotify = mapCodexHookEvent({
+    type: 'agent-turn-complete',
+    'thread-id': 'thr-1',
+    cwd: process.cwd(),
+    'input-messages': ['SECRET PROMPT'],
+    'last-assistant-message': 'SECRET REPLY'
+  });
+  assert.equal(codexNotify.kind, 'claimed');
+  assert.ok(!JSON.stringify(codexNotify).includes('SECRET'));
 });
