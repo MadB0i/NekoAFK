@@ -1,6 +1,6 @@
 {
   "name": "nekoafk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,7 @@
     "tauri": "tauri",
     "desktop": "tauri dev",
     "package": "tauri build --bundles nsis",
-    "test": "node --test tests/character-clock.test.mjs tests/director.test.mjs tests/opencode.test.mjs tests/progress-bridge.test.mjs"
+    "test": "node --test tests/character-clock.test.mjs tests/director.test.mjs tests/opencode.test.mjs tests/progress-bridge.test.mjs tests/bridges.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",

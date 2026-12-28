@@ -1,0 +1,58 @@
+name: Bug Report
+description: Report a bug, crash, animation glitch, or bridge issue in NekoAFK.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent / Integration
+      options:
+        - OpenCode
+        - Google Antigravity
+        - Claude Code
+        - Cursor (SDK)
+        - Windsurf (SDK)
+        - OpenAI Codex (SDK)
+        - Zai (SDK)
+        - Desktop UI / None
+    validations:
+      required: true
+  - type: dropdown
+    id: companion
+    attributes:
+      label: Companion
+      options:
+        - Nova (Robot)
+        - Neko (Midnight Cat)
+        - Kuro (Anime Catgirl)
+        - N/A
+  - type: input
+    id: version
+    attributes:
+      label: NekoAFK & Windows Version
+      placeholder: e.g. v0.2.0 on Windows 11 24H2 (125% DPI)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open NekoAFK
+        2. ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I removed any prompts, secrets, API keys, or private workspace paths from logs/screenshots.
+          required: true
