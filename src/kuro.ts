@@ -1,13 +1,13 @@
-import editingSrc from '../assets/kuro/editing.png';
-import testingSrc from '../assets/kuro/testing.png';
-import verifyingSrc from '../assets/kuro/verifying.png';
-import successSrc from '../assets/kuro/success.png';
-import failedSrc from '../assets/kuro/failed.png';
-import frustratedSrc from '../assets/kuro/frustrated.png';
-import repairSrc from '../assets/kuro/repair-plate.png';
-import blinkClosedSrc from '../assets/kuro/blink-closed.png';
-import blinkHalfSrc from '../assets/kuro/blink-half.png';
-import previewSrc from '../assets/kuro/preview.png';
+import editingSrc from '../assets/kuro/editing.webp';
+import testingSrc from '../assets/kuro/testing.webp';
+import verifyingSrc from '../assets/kuro/verifying.webp';
+import successSrc from '../assets/kuro/success.webp';
+import failedSrc from '../assets/kuro/failed.webp';
+import frustratedSrc from '../assets/kuro/frustrated.webp';
+import repairSrc from '../assets/kuro/repair-plate.webp';
+import blinkClosedSrc from '../assets/kuro/blink-closed.webp';
+import blinkHalfSrc from '../assets/kuro/blink-half.webp';
+import previewSrc from '../assets/kuro/preview.webp';
 import type { Personality } from './director';
 
 export { previewSrc as kuroPreviewUrl };
@@ -46,6 +46,25 @@ const MANIFEST: Record<string, ManifestFrame> = {
   success:    { size: [1122, 1402], bounds: [0, 0, 1122, 1402], contact: [607, 1388] },
 };
 
+// Compute stage envelope once instead of repeating on every resize.
+const ENVELOPE = (() => {
+  const frames = Object.values(MANIFEST);
+  const gutter = 24;
+  const halfWidth = Math.max(...frames.flatMap(m => [m.contact[0] - m.bounds[0], m.bounds[2] - m.contact[0]])) + gutter;
+  const above = Math.max(...frames.map(m => m.contact[1] - m.bounds[1])) + gutter;
+  const below = Math.max(...frames.map(m => m.bounds[3] - m.contact[1])) + gutter;
+  return { halfWidth, above, below, width: halfWidth * 2, height: above + below };
+})();
+
+// Original blink PNGs were 1137x1383 stretched into 1138x1382 SVG coords and
+// cropped to (480, 160, 750, 340) for ~98% smaller WebP overlays.
+const BLINK_RECT = {
+  x: 480 * (1138 / 1137),
+  y: 160 * (1382 / 1383),
+  width: 270 * (1138 / 1137),
+  height: 180 * (1382 / 1383),
+};
+
 const PARTS = [
   { id: 'base', parent: null, pivot: [570, 847], label: 'Pelvis / seated base', d: 'M381 678 Q462 637 595 699 L880 734 Q960 775 967 844 L956 912 Q759 961 546 905 L419 880 Z' },
   { id: 'tail', parent: null, pivot: [353, 758], label: 'Tail root', d: 'M369 595 C291 554 170 610 116 675 C51 750 25 846 89 904 C154 969 250 959 330 886 L371 791 Z' },
@@ -67,9 +86,10 @@ const PARTS = [
 ];
 const ORDER = ['tail', 'hair-back', 'base', 'torso', 'upper-leg', 'lower-leg', 'foot', 'second-foot', 'head', 'ear-left', 'ear-right', 'hair-front', 'hair-tips', 'phone-hand', 'thumb', 'mouth', 'eyes'];
 const CHAIR_FRONT = 'M236 743 Q231 726 249 720 Q326 704 403 721 Q431 727 440 748 L440 765 L365 776 L377 1007 Q376 1033 357 1035 L328 1035 Q316 1032 316 1017 L311 783 L256 780 Q239 777 236 763 Z';
+const FRAME_MS = 1000 / 30;
 
 export function kuroMarkup(): string {
-  return `<div class="kuro-stage" id="kuroStage" role="img" aria-label="Kuro, anime catgirl companion">
+  return `<div class="kuro-stage" id="kuroStage" role="img" aria-label="Kuro, anime catgirl companion" data-kuro-mood="idle">
     <div class="kuro-shadow"></div>
     <div class="kuro-position">
       <div class="kuro-motion">
@@ -98,14 +118,19 @@ export class KuroCharacter {
 
   private currentState = 'editing';
   private targetState = 'editing';
+  private rawState = 'idle';
+  private personality: Personality = 'playful';
   private time = 0;
   private frameId: number | null = null;
+  private timerId = 0;
   private lastTime: number | null = null;
+  private lastPaint = 0;
   private suspended = false;
   private reduced = false;
   private petBoost = 0;
   private resizeObserver: ResizeObserver;
   private systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  private onSystemChange = () => this.sync();
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -121,43 +146,29 @@ export class KuroCharacter {
     this.resizeObserver.observe(this.stage);
     this.fitStage();
 
-    this.systemMotion.addEventListener('change', () => this.sync());
+    this.systemMotion.addEventListener('change', this.onSystemChange);
     this.sync();
   }
 
   private setupStageLayout() {
-    const frames = Object.values(MANIFEST);
-    const gutter = 24;
-    const halfWidth = Math.max(...frames.flatMap(m => [m.contact[0] - m.bounds[0], m.bounds[2] - m.contact[0]])) + gutter;
-    const above = Math.max(...frames.map(m => m.contact[1] - m.bounds[1])) + gutter;
-    const below = Math.max(...frames.map(m => m.bounds[3] - m.contact[1])) + gutter;
-    const envelope = { width: halfWidth * 2, height: above + below };
-
     this.layers.forEach(img => {
       const k = img.dataset.k || 'editing';
       const m = MANIFEST[k];
       if (!m) return;
-      img.style.width = `${(m.size[0] / envelope.width) * 100}%`;
-      img.style.height = `${(m.size[1] / envelope.height) * 100}%`;
-      img.style.left = `${((halfWidth - m.contact[0]) / envelope.width) * 100}%`;
-      img.style.top = `${((above - m.contact[1]) / envelope.height) * 100}%`;
+      img.style.width = `${(m.size[0] / ENVELOPE.width) * 100}%`;
+      img.style.height = `${(m.size[1] / ENVELOPE.height) * 100}%`;
+      img.style.left = `${((ENVELOPE.halfWidth - m.contact[0]) / ENVELOPE.width) * 100}%`;
+      img.style.top = `${((ENVELOPE.above - m.contact[1]) / ENVELOPE.height) * 100}%`;
     });
   }
 
   private fitStage() {
-    const frames = Object.values(MANIFEST);
-    const gutter = 24;
-    const halfWidth = Math.max(...frames.flatMap(m => [m.contact[0] - m.bounds[0], m.bounds[2] - m.contact[0]])) + gutter;
-    const above = Math.max(...frames.map(m => m.contact[1] - m.bounds[1])) + gutter;
-    const below = Math.max(...frames.map(m => m.bounds[3] - m.contact[1])) + gutter;
-    const envelope = { width: halfWidth * 2, height: above + below };
-
-    const scale = Math.min(this.stage.clientWidth / envelope.width, this.stage.clientHeight / envelope.height) || 0.45;
-    this.position.style.width = `${envelope.width * scale}px`;
-    this.position.style.height = `${envelope.height * scale}px`;
+    const scale = Math.min(this.stage.clientWidth / ENVELOPE.width, this.stage.clientHeight / ENVELOPE.height) || 0.45;
+    this.position.style.width = `${ENVELOPE.width * scale}px`;
+    this.position.style.height = `${ENVELOPE.height * scale}px`;
 
     const shadow = this.stage.querySelector<HTMLElement>('.kuro-shadow');
-    if (shadow) shadow.style.bottom = `${below * scale - 5}px`;
+    if (shadow) shadow.style.bottom = `${ENVELOPE.below * scale - 5}px`;
   }
 
   private buildPuppetRig() {
@@ -166,7 +177,11 @@ export class KuroCharacter {
     const defs = svg('defs');
     this.puppetRoot.append(defs, scene);
 
-    const image = (src: string) => svg('image', { href: src, width: 1138, height: 1382, preserveAspectRatio: 'none' }) as SVGImageElement;
+    const image = (src: string, rect?: { x: number; y: number; width: number; height: number }) =>
+      svg('image', rect
+        ? { href: src, x: rect.x, y: rect.y, width: rect.width, height: rect.height, preserveAspectRatio: 'none' }
+        : { href: src, width: 1138, height: 1382, preserveAspectRatio: 'none' }) as SVGImageElement;
+
     const mask = (id: string, white = true) => {
       const m = svg('mask', { id, maskUnits: 'userSpaceOnUse', x: -50, y: -50, width: 1250, height: 1500, 'mask-type': 'luminance' });
       m.append(svg('rect', { x: -50, y: -50, width: 1250, height: 1500, fill: white ? 'white' : 'black' }));
@@ -215,8 +230,8 @@ export class KuroCharacter {
       group.append(cut);
 
       if (id === 'eyes') {
-        this.blinkImage = image(blinkClosedSrc);
-        this.blinkHalf = image(blinkHalfSrc);
+        this.blinkImage = image(blinkClosedSrc, BLINK_RECT);
+        this.blinkHalf = image(blinkHalfSrc, BLINK_RECT);
         this.blinkImage.setAttribute('transform', 'matrix(1.003226 -0.000572 0.000572 1.003226 1.87222 0.13018)');
         this.blinkHalf.setAttribute('transform', 'matrix(0.98608 -0.002108 0.002108 0.98608 -5.94949 4.24208)');
         this.blinkImage.style.display = this.blinkHalf.style.display = 'none';
@@ -239,34 +254,73 @@ export class KuroCharacter {
     this.paintPuppet();
   }
 
+  private moodKey(): string {
+    if (this.rawState === 'disconnected' || this.rawState === 'closed') return 'offline';
+    if (this.rawState === 'permission') return 'permission';
+    if (this.rawState === 'planning') return 'planning';
+    if (this.rawState === 'inactive') return 'quiet';
+    if (this.rawState === 'idle') return 'idle';
+    if (this.rawState === 'writing' || this.rawState === 'editing' || this.rawState === 'active') return 'active';
+    return this.currentState;
+  }
+
   private angles(t: number): Record<string, number> {
-    // 32-second authored acting cycle with distinct micro-gestures:
-    // 01. (00-08s): Active Phone Scrolling & Foot Swinging
-    // 02. (08-15s): Curious Glance Up at User / Monitor with perked ears & wide tail wave
-    // 03. (15-22s): Deep Relaxed Breath / Contented Sigh
-    // 04. (22-32s): Playful Head Tilt, Ear Wiggle & Resume Fast Scrolling
+    const mood = this.moodKey();
+    const strength = this.personality === 'calm' ? 0.72 : this.personality === 'chaos' ? 1.2 : 1;
+
+    if (mood === 'offline') {
+      // Quiet resting pose when bridge is offline or session closed.
+      return {
+        base: 0, torso: 0.6, 'upper-leg': 0, 'lower-leg': 0, foot: 0.4,
+        'second-foot': 0.8, tail: -1.4, head: 2.2, 'ear-left': 3.5, 'ear-right': -3.2,
+        'hair-back': -0.5, 'hair-front': -0.8, 'hair-tips': -1.0,
+        'phone-hand': 0.6, thumb: 0, mouth: 0, eyes: 0,
+      };
+    }
+
+    if (mood === 'permission') {
+      // Attentive head-up look asking the user for permission.
+      const bob = wave(t, 1.8, 1.0);
+      const flick = pulse(t % 2.4, 0.3, 0.35);
+      return {
+        base: 0, torso: -0.6 + bob * 0.25, 'upper-leg': 0, 'lower-leg': wave(t, 2.2, 2.2),
+        foot: -wave(t, 2.2, 0.6), 'second-foot': 0.4, tail: wave(t, 2.0, 4.2),
+        head: -4.8 + bob * 0.7, 'ear-left': 4.4 + flick * 3.8, 'ear-right': -4.0 - flick * 3.4,
+        'hair-back': 0.4, 'hair-front': 1.4, 'hair-tips': 2.0,
+        'phone-hand': 2.8, thumb: 0, mouth: 0, eyes: 0,
+      };
+    }
+
+    if (mood === 'planning') {
+      // Thoughtful upward gaze with slow tail sway and no frantic scrolling.
+      return {
+        base: 0, torso: wave(t, 6, 0.35), 'upper-leg': 0, 'lower-leg': wave(t, 5, 0.9),
+        foot: -wave(t, 5, 0.3), 'second-foot': 0.3, tail: wave(t, 5.5, 2.1),
+        head: -3.2 + wave(t, 7, 1.1), 'ear-left': 1.8 + pulse(t % 8, 2.0, 0.38) * 1.4,
+        'ear-right': -1.4, 'hair-back': wave(t - 0.2, 7, 0.3),
+        'hair-front': 0.9, 'hair-tips': 1.3, 'phone-hand': 1.4, thumb: 0, mouth: 0, eyes: 0,
+      };
+    }
 
     const glance = plateau(t, 8.2, 0.9, 4.8, 1.2);
     const sigh = plateau(t, 16.5, 1.2, 2.8, 1.4);
     const tilt = plateau(t, 23.8, 0.7, 4.8, 1.0);
-
-    const scrollActive = 1 - glance * 0.96;
+    const isQuiet = mood === 'quiet' || mood === 'idle';
+    const scrollScale = isQuiet ? 0.35 : 1;
+    const scrollActive = (1 - glance * 0.96) * scrollScale;
     const scroll = [1.2, 2.8, 4.6, 6.8, 19.5, 21.2, 27.2, 29.4].reduce((s, v) => s + pulse(t, v, 0.65), 0) * scrollActive;
 
-    const baseHead = wave(t, 12, 0.22);
-    const head = baseHead - glance * 4.2 + sigh * 1.5 + tilt * 3.4;
-
-    const baseFoot = -wave(t, 4, 0.2);
-    const foot = baseFoot * (1 - sigh * 0.6);
+    const head = (wave(t, 12, 0.22) - glance * 4.2 + sigh * 1.5 + tilt * 3.4) * strength;
+    const foot = -wave(t, 4, 0.2) * (1 - sigh * 0.6) * strength;
 
     const angles: Record<string, number> = {
       base: 0,
       torso: wave(t, 8, 0.035) + sigh * 0.9,
       'upper-leg': 0,
-      'lower-leg': wave(t, 4, 1.65) * (1 - glance * 0.4) + wave(t, 8, 0.18),
+      'lower-leg': (wave(t, 4, 1.65) * (1 - glance * 0.4) + wave(t, 8, 0.18)) * (isQuiet ? 0.45 : strength),
       foot,
       'second-foot': (pulse(t, 8.2, 1.5) + pulse(t, 18.1, 1.8)) * 0.9 + sigh * 1.2,
-      tail: wave(t, 8, 0.95) + wave(t, 12, 0.25) + glance * wave(t, 4.5, 3.2) - sigh * 1.5,
+      tail: (wave(t, 8, 0.95) + wave(t, 12, 0.25) + glance * wave(t, 4.5, 3.2) - sigh * 1.5) * strength,
       head,
       'ear-left': (pulse(t, 3.5, 0.38) - pulse(t, 3.88, 0.22) * 0.3 + pulse(t, 16.2, 0.32)) * 0.95
         + glance * 2.6 + pulse(t, 24.2, 0.32) * 3.8,
@@ -292,7 +346,8 @@ export class KuroCharacter {
 
   private paintPuppet() {
     if (!this.puppetRoot) return;
-    const t = this.reduced || this.systemMotion.matches ? 0 : this.time;
+    const mood = this.moodKey();
+    const t = this.reduced || this.systemMotion.matches || mood === 'offline' ? 0 : this.time;
     const angles = this.angles(t);
     this.matrices.clear();
 
@@ -309,16 +364,21 @@ export class KuroCharacter {
     for (const [id, node] of this.nodes) {
       const m = resolve(id);
       node.angle = angles[id] || 0;
-      node.group.setAttribute('transform', `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f})`);
+      node.group.setAttribute('transform', `matrix(${m.a.toFixed(4)} ${m.b.toFixed(4)} ${m.c.toFixed(4)} ${m.d.toFixed(4)} ${m.e.toFixed(2)} ${m.f.toFixed(2)})`);
     }
 
     if (this.blinkImage && this.blinkHalf) {
-      const blinkStarts = [2.2, 5.6, 8.6, 14.0, 17.8, 22.2, 25.4, 29.5];
-      const elapsed = blinkStarts.map(start => t - start).find(v => v >= 0 && v < 0.17);
-      const blink = elapsed !== undefined;
-      const eyeFrame = !blink ? 'open' : elapsed < 0.035 || elapsed > 0.115 ? 'half' : 'closed';
-      this.blinkImage.style.display = eyeFrame === 'closed' ? '' : 'none';
-      this.blinkHalf.style.display = eyeFrame === 'half' ? '' : 'none';
+      if (mood === 'offline') {
+        this.blinkImage.style.display = '';
+        this.blinkHalf.style.display = 'none';
+      } else {
+        const blinkStarts = [2.2, 5.6, 8.6, 14.0, 17.8, 22.2, 25.4, 29.5];
+        const elapsed = blinkStarts.map(start => t - start).find(v => v >= 0 && v < 0.17);
+        const blink = elapsed !== undefined;
+        const eyeFrame = !blink ? 'open' : elapsed < 0.035 || elapsed > 0.115 ? 'half' : 'closed';
+        this.blinkImage.style.display = eyeFrame === 'closed' ? '' : 'none';
+        this.blinkHalf.style.display = eyeFrame === 'half' ? '' : 'none';
+      }
     }
   }
 
@@ -332,32 +392,23 @@ export class KuroCharacter {
     let sx = 1;
 
     if (state === 'testing') {
-      // Focused typing rhythm + focused breathing
-      const typing = Math.sin(t * 16) * 0.8;
-      const breath = Math.sin(t * 3.2) * 1.5;
-      dy = typing + breath;
-      sy = 1 + Math.sin(t * 3.2) * 0.007;
+      dy = Math.sin(t * 14) * 0.7 + Math.sin(t * 3.0) * 1.4;
+      sy = 1 + Math.sin(t * 3.0) * 0.007;
       rot = Math.sin(t * 1.4) * 0.4;
     } else if (state === 'verifying') {
-      // Floating inspection hover + magnifying plate examination
-      dy = Math.sin(t * 2.5) * 3.8;
+      dy = Math.sin(t * 2.5) * 3.6;
       rot = Math.sin(t * 1.8) * 0.9;
       sy = 1 + Math.sin(t * 2.5) * 0.01;
     } else if (state === 'success') {
-      // Joyful celebratory bounce & cheerful sway
       dy = -Math.abs(Math.sin(t * 4.2)) * 6.5;
       rot = Math.sin(t * 3.2) * 1.8;
       sx = 1 + Math.cos(t * 4.2) * 0.012;
       sy = 1 - Math.cos(t * 4.2) * 0.012;
     } else if (state === 'failed') {
-      // Annoyed pout huff & disappointed ear droop
-      const huff = Math.sin(t * 1.6) * 2.0;
-      const droop = pulse(t, 2.5, 0.4) * -2.2;
-      dy = huff + droop;
+      dy = Math.sin(t * 1.6) * 2.0 + pulse(t, 2.5, 0.4) * -2.2;
       rot = -1.2 + Math.sin(t * 1.2) * 0.5;
       sy = 1 + Math.sin(t * 1.6) * 0.012;
     } else if (state === 'frustrated') {
-      // Sorrowful slump & slow confused head-shake
       dy = Math.sin(t * 1.4) * 2.4 + 2.0;
       rot = Math.sin(t * 2.4) * 1.1;
       sy = 1 - Math.sin(t * 1.4) * 0.01;
@@ -377,9 +428,12 @@ export class KuroCharacter {
     this.sync();
   }
 
-  observe(state: string, _streak: number, _token: string, _personality: Personality, reduced: boolean, visible: boolean) {
+  observe(state: string, _streak: number, _token: string, personality: Personality, reduced: boolean, visible: boolean) {
+    this.rawState = state;
+    this.personality = personality;
     this.reduced = reduced;
     this.suspended = !visible;
+    this.stage.dataset.kuroMood = this.moodKey();
 
     let target = 'editing';
     if (state === 'verified') target = 'success';
@@ -392,6 +446,7 @@ export class KuroCharacter {
     if (target !== this.targetState) {
       this.targetState = target;
       this.transitionTo(target);
+      return;
     }
 
     this.sync();
@@ -415,35 +470,48 @@ export class KuroCharacter {
     this.sync();
   }
 
-  private sync() {
+  private cancelLoops() {
     if (this.frameId) cancelAnimationFrame(this.frameId);
+    if (this.timerId) clearTimeout(this.timerId);
     this.frameId = null;
-    this.lastTime = null;
+    this.timerId = 0;
+  }
 
-    const running = !this.suspended && !document.hidden && !this.reduced && !this.systemMotion.matches;
+  private sync() {
+    this.cancelLoops();
+    this.lastTime = null;
+    const mood = this.moodKey();
+    const still = this.reduced || this.systemMotion.matches || (mood === 'offline' && this.petBoost <= 0);
+    const running = !this.suspended && !document.hidden && !still;
+
+    const app = this.root.closest<HTMLElement>('#app');
+    if (app) app.dataset.motion = this.suspended ? 'paused' : still ? 'reduced' : 'full';
+
     if (running) {
+      this.lastPaint = 0;
       this.frameId = requestAnimationFrame(t => this.tick(t));
+    } else if (this.currentState === 'editing') {
+      this.paintPuppet();
     } else {
-      if (this.currentState === 'editing') {
-        this.paintPuppet();
-      } else {
-        this.paintSecondary(0, this.currentState);
-      }
+      this.paintSecondary(0, this.currentState);
     }
   }
 
   private tick(now: number) {
-    if (this.suspended || document.hidden || this.reduced || this.systemMotion.matches) {
-      this.frameId = null;
+    this.frameId = null;
+    const mood = this.moodKey();
+    const still = this.reduced || this.systemMotion.matches || (mood === 'offline' && this.petBoost <= 0);
+    if (this.suspended || document.hidden || still) {
       this.lastTime = null;
       if (this.currentState === 'editing') this.paintPuppet();
       else this.paintSecondary(0, this.currentState);
       return;
     }
 
-    const dt = this.lastTime === null ? 0 : Math.min((now - this.lastTime) / 1000, 0.05);
+    const dt = this.lastTime === null ? 0 : Math.min((now - this.lastTime) / 1000, 0.08);
     this.lastTime = now;
-    this.time = (this.time + dt) % 32;
+    const speed = mood === 'quiet' ? 0.55 : mood === 'idle' ? 0.85 : 1;
+    this.time = (this.time + dt * speed) % 32;
 
     if (this.petBoost > 0) {
       this.petBoost = Math.max(0, this.petBoost - dt * 1.6);
@@ -455,7 +523,14 @@ export class KuroCharacter {
       this.paintSecondary(this.time, this.currentState);
     }
 
-    this.frameId = requestAnimationFrame(t => this.tick(t));
+    // Pace to 30 Hz (matching Character) instead of running uncapped 60-144 Hz.
+    const elapsedPaint = performance.now() - now;
+    const delay = Math.max(0, FRAME_MS - elapsedPaint);
+    this.lastPaint = now;
+    this.timerId = window.setTimeout(() => {
+      this.timerId = 0;
+      this.frameId = requestAnimationFrame(t => this.tick(t));
+    }, delay);
   }
 
   setTimeForTest(t: number) {
@@ -465,9 +540,10 @@ export class KuroCharacter {
   }
 
   destroy() {
-    if (this.frameId) cancelAnimationFrame(this.frameId);
-    this.frameId = null;
+    this.suspended = true;
+    this.cancelLoops();
     this.resizeObserver.disconnect();
+    this.systemMotion.removeEventListener('change', this.onSystemChange);
     if (this.puppetRoot) this.puppetRoot.remove();
   }
 }

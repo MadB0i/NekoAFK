@@ -62,7 +62,7 @@ class SoundEngine {
     } catch {}
   }
 
-  /** Soft attention chime when local verification fails or requires permission */
+  /** Soft attention chime when local verification fails */
   playAlert() {
     const ctx = this.getContext();
     if (!ctx) return;
@@ -79,6 +79,29 @@ class SoundEngine {
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.23);
+    } catch {}
+  }
+
+  /** Gentle double-note ping when an agent waits for user permission */
+  playPermission() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    try {
+      const notes = [587.33, 880.0]; // D5, A5
+      const now = ctx.currentTime;
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.12;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.07, start);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.26);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.27);
+      });
     } catch {}
   }
 
