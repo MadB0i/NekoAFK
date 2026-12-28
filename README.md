@@ -20,19 +20,33 @@ Choose between three desktop companions that react to your AI coding agent's rea
 
 ---
 
+## v0.2.0 Preview
+
+| Settings (Dark Mode) | Multi-Agent Telemetry Dock | Quick Verification Presets |
+|:---:|:---:|:---:|
+| <img src="assets/screenshots/settings-panel.png" width="320" alt="NekoAFK v0.2 Settings Dark Mode" /> | <img src="assets/screenshots/telemetry-dock.png" width="230" alt="Multi-Agent Telemetry Dock" /> | <img src="assets/screenshots/verification-presets.png" width="320" alt="Auto-Detected Verification Presets" /> |
+
+| Kuro · Permission Alert | Kuro · Thinking / Planning | Kuro · Offline Sleeping |
+|:---:|:---:|:---:|
+| <img src="assets/screenshots/kuro-permission.png" width="200" alt="Kuro Permission Needed Overlay" /> | <img src="assets/screenshots/kuro-planning.png" width="200" alt="Kuro Planning Overlay" /> | <img src="assets/screenshots/kuro-offline.png" width="200" alt="Kuro Offline Sleeping Overlay" /> |
+
+---
+
 ## Key Features (v0.2.0)
 
-- **Three Companions with State Parity**: **Neko**, **Nova**, and **Kuro** react to editing, planning, testing, building, permissions, failures, offline states, and verified completions — with interactive petting, reduced motion support, and single-surface procedural Web Audio chimes.
-- **AFK Alerts & Focus**: Optional Windows toast notifications, a compact companion speech bubble, and a one-click **Focus workspace IDE** action on the companion, HUD, dock, and tray.
-- **Multi-Agent Parallel Strip**: Switch between simultaneous sessions across OpenCode, Antigravity, and Claude Code directly inside the telemetry dock.
-- **One-Click Setup & Presets**:
+- **Three Companions with State Parity**: **Neko**, **Nova**, and **Kuro** react to editing, planning, testing, building, permissions, failures, offline states, and verified completions — with pet sparkle/heart bursts, smooth switch transitions, Kuro mood overlays (`Zzz`, `!`, thinking dots), reduced motion support, and single-surface procedural Web Audio chimes.
+- **Real AFK Utility**:
+  - Windows toast notifications, compact companion speech bubble, and a one-click **Focus workspace IDE** button across companion, HUD, dock, and tray.
+  - **Optional opt-in HTTPS remote AFK ping** (`ntfy.sh` / Discord / Slack webhooks — **OFF by default**, SSRF-protected, rate-limited, zero prompts/code sent, with a Test Ping button).
+  - **Windows sign-in autostart** toggle (`HKCU\...\Run`).
+- **Multi-Agent Parallel Strip**: Switch between simultaneous sessions across OpenCode, Antigravity, Claude Code, Cursor, and Codex directly inside the telemetry dock.
+- **One-Click Setup & Auto-Detected Presets**:
   - First-run quick-start card inside Settings.
-  - Built-in installers / managed watcher for **OpenCode**, **Google Antigravity**, and **Claude Code**.
   - Auto-detected verification presets (`npm`/`pnpm`/`yarn`/`bun test`, `cargo test`, `pytest`, `go test ./...`, `dotnet test`) saved per workspace profile.
-- **Theme & Color Mode Parity**: Explicit **System / Light / Dark** selector plus four accent themes (`Amber`, `Cyan`, `Emerald`, `Sakura`) with matching glows and opaque companion backgrounds.
-- **Zero-Network Local IPC & Hardened Sandbox**:
+- **Theme & Color Mode Parity**: Explicit **System / Light / Dark** selector (WCAG AAA contrast checked, zero `axe-core` violations) plus four accent themes (`Amber`, `Cyan`, `Emerald`, `Sakura`).
+- **Zero-Network-Default IPC & Hardened Sandbox**:
   - Atomic filesystem spool queue (`%LOCALAPPDATA%\com.nekoafk.desktop\bridge\queue`) with strict filename filtering, symlink/reparse rejection, bounded reads, and clock-skew clamping.
-  - Verification executes inside a Windows Job Object spawned with `CREATE_SUSPENDED` before assignment (zero escape window), rate-limited `auto_verify`, double source fingerprinting, and bounded log reading.
+  - Verification executes inside a Windows Job Object spawned with `CREATE_SUSPENDED` prior to assignment (zero escape window), rate-limited `auto_verify`, double source fingerprinting, and bounded log reading.
   - Redacted local lifecycle diagnostics — never records prompts, source code, tool output, file paths, or panic messages.
 
 ---
@@ -44,9 +58,9 @@ Choose between three desktop companions that react to your AI coding agent's rea
 | **OpenCode** | Built-in Plugin | 1-click install from **Settings → Agent connections** (writes `.opencode/plugins/nekoafk.js`) |
 | **Google Antigravity** | Managed Transcript Watcher | 1-click **Start watcher** from **Settings → Agent connections** (or run `integrations/antigravity/nekoafk-antigravity.mjs`) |
 | **Claude Code** | Built-in Native Hooks | 1-click **Install hooks** from **Settings → Agent connections** (merges `~/.claude/settings.json` with backup) |
-| **Cursor** | SDK / Manual Adapter | Programmatic bridge (`integrations/cursor/nekoafk-cursor.mjs`, `CursorBridge`) |
+| **Cursor** | Built-in Native Hooks | 1-click **Install hooks** from **Settings → Agent connections** (merges `~/.cursor/hooks.json` with backup) |
+| **OpenAI Codex CLI** | Built-in Native Hooks | 1-click **Install hooks** from **Settings → Agent connections** (merges `~/.codex/hooks.json`; run `/hooks` once to trust) |
 | **Windsurf** | SDK / Manual Adapter | Programmatic bridge (`integrations/windsurf/nekoafk-windsurf.mjs`, `WindsurfBridge`) |
-| **OpenAI Codex** | SDK / Manual Adapter | Programmatic bridge (`integrations/codex/nekoafk-codex.mjs`, `CodexBridge`) |
 | **Zai** | SDK / Manual Adapter | Programmatic bridge (`integrations/zai/nekoafk-zai.mjs`, `ZaiBridge`) |
 
 ---
@@ -80,19 +94,11 @@ npm run package               # NSIS installer
 ## Test Suite
 
 ```powershell
-npm test                                               # JavaScript & bridge unit tests (24 tests)
+npm test                                               # JavaScript & bridge unit tests (25 tests)
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml        # Rust unit & red-team tests
+cargo test --manifest-path src-tauri/Cargo.toml        # Rust unit & red-team tests (55 tests)
 ```
-
----
-
-## Privacy & Safety Model
-
-1. **No Sensitive Content**: Prompts, file contents, tool output, and LLM responses are never sent to NekoAFK. Only sanitized event classifications, bounded tool labels, and counts travel locally.
-2. **Independent Local Verification**: Agent completion claims remain `claimed` (unverified) until a configured local check exits `0` with an unchanged source fingerprint and zero lingering child processes.
-3. **No Open Ports**: Zero TCP/UDP listeners, zero API keys, and strict WebView CSP (`connect-src ipc: http://ipc.localhost`).
 
 ---
 

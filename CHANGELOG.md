@@ -5,14 +5,17 @@ All notable changes to NekoAFK are documented here.
 ## [0.2.0] - 2026-12-28
 
 ### Added
-- Real native **Claude Code** hook integration (`--hook` stdin mapper + 1-click Settings installer/uninstaller with automatic backup).
+- Real native **Claude Code**, **Cursor** (`~/.cursor/hooks.json`), and **OpenAI Codex CLI** (`~/.codex/hooks.json` + legacy `--notify`) hook integrations with 1-click Settings installers/uninstallers and automatic backups.
+- **Optional remote AFK ping** (`ntfy.sh` / Discord / Slack HTTPS webhooks — **off by default**, SSRF-protected, rate-limited to 1/15s, with a Test Ping button).
+- **Windows sign-in autostart** toggle (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+- **Kuro mood overlays** (`Zzz` offline sleep, `!` permission alert, thinking `• • •` dots), **pet sparkle/heart burst** on all 3 companions, and smooth companion switch transitions.
 - Host-managed **Google Antigravity** transcript watcher (`Start`/`Stop` toggle inside Settings, standalone bundled script embedded in the binary).
 - **AFK alerts:** Windows toast notifications (cooldown-throttled, XML-escaped), companion speech bubble, and **Focus workspace IDE** button across companion, HUD, dock, and tray.
-- **Multi-agent parallel session strip** inside the telemetry dock.
+- **Multi-agent parallel session strip** inside the telemetry dock (honestly reflects offline state).
 - **Auto-detected verification presets** (`npm`/`pnpm`/`yarn`/`bun test`, `cargo test`, `pytest`, `go test ./...`, `dotnet test`) and per-workspace saved verification profiles.
-- Explicit **System / Light / Dark** color mode selector synced with native window themes and opaque companion backgrounds.
-- First-run quick-start onboarding card and per-window least-privilege Tauri capability split (`desktop.json`, `draggable.json`).
-- Automated GitHub Release workflow (`release.yml`), Dependabot config, issue/PR templates, `SECURITY.md`, and `CONTRIBUTING.md`.
+- Explicit **System / Light / Dark** color mode selector with WCAG AAA dark-mode contrast (`--accent-ink`) and zero `axe-core` violations across all 4 surfaces.
+- First-run quick-start onboarding card (scoped cleanly to Agent connections) and per-window least-privilege Tauri capability split (`desktop.json`, `draggable.json`).
+- Automated GitHub Release workflow (`release.yml`), Dependabot config, issue/PR templates, `SECURITY.md`, `CONTRIBUTING.md`, and refreshed v0.2.0 screenshots.
 
 ### Fixed
 - **Windsurf** adapter support added to Rust `SUPPORTED_ADAPTERS`, `adapter_display_name()`, and `progress.rs`.
