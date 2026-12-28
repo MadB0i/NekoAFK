@@ -1,6 +1,6 @@
 [package]
 name = "nekoafk"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local Windows agent companion"
 edition = "2021"
 
@@ -23,7 +23,7 @@ sha2 = "0.10"
 # Already pinned transitive Tauri dependencies; direct access for native crash callbacks.
 webview2-com = "=0.39.1"
 windows = "=0.62.2"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_JobObjects", "Win32_Security"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security"] }
 
 [dev-dependencies]
 tempfile = "3"
