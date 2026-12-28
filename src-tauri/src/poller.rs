@@ -1,4 +1,5 @@
 use crate::{
+    afk,
     commands::send_windows_toast,
     model::{adapter_display_name, now, Evidence},
     state::{lock, publish, start_verification, Host},
@@ -9,6 +10,7 @@ use tauri::Manager;
 
 const MAX_EVENT_BYTES: u64 = 16_384;
 const TOAST_COOLDOWN_MS: u64 = 5_000;
+const WEBHOOK_COOLDOWN_MS: u64 = 15_000;
 
 /// Accept only queue files matching `<digits>-<digits>-<id>.json` so unrelated
 /// files dropped into the queue folder are neither read nor deleted.
@@ -100,7 +102,7 @@ fn poll_cycle(app: &tauri::AppHandle) {
                 }
             }
         }
-        let toast_payload = {
+        let (toast_payload, webhook_payload) = {
             let mut h = lock(&host.inner);
             if h.dirty {
                 match storage::save(&host.dir, &h.config) {
@@ -130,39 +132,49 @@ fn poll_cycle(app: &tauri::AppHandle) {
                 })
                 .to_string();
             let mut toast = None;
+            let mut webhook = None;
             if state != last_state {
-                let notify = h.config.settings.notifications_enabled
-                    && !h.fullscreen
-                    && at.saturating_sub(h.last_toast_at) >= TOAST_COOLDOWN_MS;
-                if notify {
-                    let agent = selected.map_or("Agent", |s| adapter_display_name(&s.adapter));
-                    toast = match state.as_str() {
-                        "permission" => Some((
-                            "NekoAFK — Permission needed".to_string(),
-                            format!("{agent} is waiting for your approval."),
-                        )),
-                        "failed" if last_state != "disconnected" && !last_state.is_empty() => {
-                            Some((
-                                "NekoAFK — Attention needed".to_string(),
-                                format!("{agent} observed a failure or failed check."),
-                            ))
-                        }
-                        "verified" => Some((
-                            "NekoAFK — Locally verified".to_string(),
-                            "Your configured local check passed.".to_string(),
-                        )),
-                        _ => None,
-                    };
-                    if toast.is_some() {
+                let agent = selected.map_or("Agent", |s| adapter_display_name(&s.adapter));
+                let message = match state.as_str() {
+                    "permission" => Some((
+                        "NekoAFK — Permission needed".to_string(),
+                        format!("{agent} is waiting for your approval."),
+                    )),
+                    "failed" if last_state != "disconnected" && !last_state.is_empty() => Some((
+                        "NekoAFK — Attention needed".to_string(),
+                        format!("{agent} observed a failure or failed check."),
+                    )),
+                    "verified" => Some((
+                        "NekoAFK — Locally verified".to_string(),
+                        "Your configured local check passed.".to_string(),
+                    )),
+                    _ => None,
+                };
+                if let Some((title, body)) = message {
+                    if h.config.settings.notifications_enabled
+                        && !h.fullscreen
+                        && at.saturating_sub(h.last_toast_at) >= TOAST_COOLDOWN_MS
+                    {
                         h.last_toast_at = at;
+                        toast = Some((title.clone(), body.clone()));
+                    }
+                    if h.config.settings.webhook_enabled
+                        && !h.config.settings.webhook_url.trim().is_empty()
+                        && at.saturating_sub(h.last_webhook_at) >= WEBHOOK_COOLDOWN_MS
+                    {
+                        h.last_webhook_at = at;
+                        webhook = Some((h.config.settings.webhook_url.clone(), title, body));
                     }
                 }
                 last_state = state;
             }
-            toast
+            (toast, webhook)
         };
         if let Some((title, body)) = toast_payload {
             send_windows_toast(&title, &body);
+        }
+        if let Some((url, title, body)) = webhook_payload {
+            afk::send_webhook_async(url, title, body);
         }
         for key in auto {
             let _ = start_verification(app.clone(), key);

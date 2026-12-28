@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod afk;
 mod commands;
 mod diagnostics;
 mod hud_geometry;
@@ -47,7 +48,10 @@ fn main() {
             commands::start_window_drag,
             commands::install_bridge,
             commands::install_claude_hooks,
+            commands::install_cursor_hooks,
+            commands::install_codex_hooks,
             commands::antigravity_watcher,
+            commands::test_afk_webhook,
             commands::run_verification,
             commands::cancel_verification,
             commands::get_verification_log,
@@ -98,6 +102,7 @@ fn main() {
                     fullscreen: false,
                     watcher: None,
                     last_toast_at: 0,
+                    last_webhook_at: 0,
                 }),
                 dir,
             });
@@ -370,6 +375,7 @@ mod startup_tests {
                 fullscreen: false,
                 watcher: None,
                 last_toast_at: 0,
+                last_webhook_at: 0,
             };
             let success = || verification::Outcome {
                 passed: true,
@@ -419,6 +425,7 @@ mod startup_tests {
                 fullscreen: false,
                 watcher: None,
                 last_toast_at: 0,
+                last_webhook_at: 0,
             }),
             published: Mutex::new(None),
             dir: PathBuf::new(),

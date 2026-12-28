@@ -97,6 +97,9 @@ pub struct Settings {
     pub notifications_enabled: bool,
     pub speech_bubble_enabled: bool,
     pub onboarding_completed: bool,
+    pub autostart_enabled: bool,
+    pub webhook_enabled: bool,
+    pub webhook_url: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -126,6 +129,9 @@ impl Default for Settings {
             notifications_enabled: true,
             speech_bubble_enabled: true,
             onboarding_completed: false,
+            autostart_enabled: false,
+            webhook_enabled: false,
+            webhook_url: String::new(),
         }
     }
 }
@@ -167,6 +173,10 @@ impl Settings {
         if self.auto_verify && (self.workspace.is_empty() || self.verify_program.trim().is_empty())
         {
             return Err("Automatic verification needs a workspace and executable".into());
+        }
+        crate::afk::validate_webhook_url(&self.webhook_url)?;
+        if self.webhook_enabled && self.webhook_url.trim().is_empty() {
+            return Err("Enter a public HTTPS webhook URL to enable remote AFK pings".into());
         }
         Ok(())
     }

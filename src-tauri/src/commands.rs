@@ -1,8 +1,10 @@
 use crate::{
+    afk,
     model::*,
     state::{
-        claude_config_path, lock, persist, publish, request_quit, snapshot, start_verification,
-        stop_watcher, watcher_is_running, Host, Snapshot,
+        claude_config_path, codex_config_path, cursor_config_path, lock, persist, publish,
+        request_quit, snapshot, start_verification, stop_watcher, watcher_is_running, Host,
+        Snapshot,
     },
     storage, verification, windows,
 };
@@ -21,6 +23,8 @@ const SHARED_CORE_SRC: &str = include_str!("../../integrations/shared/bridge-cor
 const CLAUDE_BRIDGE_SRC: &str = include_str!("../../integrations/claudecode/nekoafk-claude.mjs");
 const ANTIGRAVITY_BRIDGE_SRC: &str =
     include_str!("../../integrations/antigravity/nekoafk-antigravity.mjs");
+const CURSOR_BRIDGE_SRC: &str = include_str!("../../integrations/cursor/nekoafk-cursor.mjs");
+const CODEX_BRIDGE_SRC: &str = include_str!("../../integrations/codex/nekoafk-codex.mjs");
 
 #[derive(Serialize)]
 pub struct WatcherStatus {
@@ -55,16 +59,19 @@ fn materialize_bundled_bridges(data_dir: &Path) -> Result<PathBuf, String> {
     let shared = base.join("shared");
     let claude = base.join("claudecode");
     let antigravity = base.join("antigravity");
-    ensure_safe_dir(&base)?;
-    ensure_safe_dir(&shared)?;
-    ensure_safe_dir(&claude)?;
-    ensure_safe_dir(&antigravity)?;
+    let cursor = base.join("cursor");
+    let codex = base.join("codex");
+    for d in [&base, &shared, &claude, &antigravity, &cursor, &codex] {
+        ensure_safe_dir(d)?;
+    }
     write_safe_file(&shared.join("bridge-core.mjs"), SHARED_CORE_SRC)?;
     write_safe_file(&claude.join("nekoafk-claude.mjs"), CLAUDE_BRIDGE_SRC)?;
     write_safe_file(
         &antigravity.join("nekoafk-antigravity.mjs"),
         ANTIGRAVITY_BRIDGE_SRC,
     )?;
+    write_safe_file(&cursor.join("nekoafk-cursor.mjs"), CURSOR_BRIDGE_SRC)?;
+    write_safe_file(&codex.join("nekoafk-codex.mjs"), CODEX_BRIDGE_SRC)?;
     Ok(base)
 }
 
@@ -170,9 +177,13 @@ pub fn save_settings(app: tauri::AppHandle, settings: Settings) -> Result<(), St
             );
         }
         let old = h.config.settings.clone();
+        if old.autostart_enabled != settings.autostart_enabled {
+            afk::set_autostart(settings.autostart_enabled)?;
+        }
         h.config.settings = settings.clone();
         h.config.store_current_workspace_profile();
         if let Err(e) = storage::save(&host.dir, &h.config) {
+            let _ = afk::set_autostart(old.autostart_enabled);
             h.config.settings = old;
             return Err(e);
         }
@@ -681,6 +692,208 @@ pub fn get_verification_log(host: tauri::State<Host>) -> Result<String, String> 
     verification::read_log_tail(&host.dir.join("verification.log"), 128 * 1024)
 }
 
+pub fn merge_cursor_hooks(
+    existing: Option<&str>,
+    script_path: &str,
+    uninstall: bool,
+) -> Result<String, String> {
+    let mut root: serde_json::Value = match existing {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
+            .map_err(|_| "Existing ~/.cursor/hooks.json is invalid JSON".to_string())?,
+        _ => serde_json::json!({ "version": 1, "hooks": {} }),
+    };
+    let obj = root
+        .as_object_mut()
+        .ok_or("Existing ~/.cursor/hooks.json must be a JSON object")?;
+    obj.entry("version").or_insert(serde_json::json!(1));
+    let hooks = obj
+        .entry("hooks")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("Existing hooks field in ~/.cursor/hooks.json must be an object")?;
+
+    let events = [
+        "afterFileEdit",
+        "beforeShellExecution",
+        "afterShellExecution",
+        "beforeSubmitPrompt",
+        "stop",
+    ];
+    for event in events {
+        if let Some(arr) = hooks.get_mut(event).and_then(|v| v.as_array_mut()) {
+            arr.retain(|entry| !entry.to_string().contains("nekoafk-cursor.mjs"));
+            if arr.is_empty() {
+                hooks.remove(event);
+            }
+        }
+    }
+    if !uninstall {
+        for event in events {
+            let cmd = format!("node \"{script_path}\" --hook {event}");
+            let arr = hooks
+                .entry(event)
+                .or_insert_with(|| serde_json::json!([]))
+                .as_array_mut()
+                .ok_or("Cursor hook event entry must be an array")?;
+            arr.push(serde_json::json!({ "command": cmd }));
+        }
+    }
+    serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
+}
+
+pub fn merge_codex_hooks(
+    existing: Option<&str>,
+    hook_cmd: &str,
+    uninstall: bool,
+) -> Result<String, String> {
+    let mut root: serde_json::Value = match existing {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
+            .map_err(|_| "Existing ~/.codex/hooks.json is invalid JSON".to_string())?,
+        _ => serde_json::json!({ "hooks": {} }),
+    };
+    let obj = root
+        .as_object_mut()
+        .ok_or("Existing ~/.codex/hooks.json must be a JSON object")?;
+    let hooks = obj
+        .entry("hooks")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("Existing hooks field in ~/.codex/hooks.json must be an object")?;
+
+    let events = [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PermissionRequest",
+        "PreToolUse",
+        "Stop",
+    ];
+    for event in events {
+        if let Some(arr) = hooks.get_mut(event).and_then(|v| v.as_array_mut()) {
+            arr.retain(|entry| !entry.to_string().contains("nekoafk-codex.mjs"));
+            if arr.is_empty() {
+                hooks.remove(event);
+            }
+        }
+    }
+    if !uninstall {
+        let entry = serde_json::json!({
+            "hooks": [{
+                "type": "command",
+                "command": hook_cmd,
+                "timeout": 10
+            }]
+        });
+        for event in events {
+            let arr = hooks
+                .entry(event)
+                .or_insert_with(|| serde_json::json!([]))
+                .as_array_mut()
+                .ok_or("Codex hook event entry must be an array")?;
+            arr.push(entry.clone());
+        }
+    }
+    serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
+}
+
+fn write_hook_config_safely(
+    config_path: &Path,
+    label: &str,
+    merge: impl FnOnce(Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    let parent = config_path
+        .parent()
+        .ok_or_else(|| format!("Invalid {label} configuration path"))?;
+    ensure_safe_dir(parent)?;
+    if config_path.exists() {
+        let meta = fs::symlink_metadata(config_path).map_err(|e| e.to_string())?;
+        if storage::is_reparse_or_symlink(&meta) || !meta.file_type().is_file() {
+            return Err(format!("Refusing to modify symlinked {label} config"));
+        }
+    }
+    let existing = fs::read_to_string(config_path).ok();
+    let updated = merge(existing.as_deref())?;
+    if existing.as_deref().is_some_and(|e| e != updated) {
+        let backup = parent.join(format!(
+            "{}.nekoafk-backup-{}",
+            config_path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
+            now()
+        ));
+        let _ = fs::write(backup, existing.unwrap());
+    }
+    let tmp = parent.join(format!("nekoafk.{}.tmp", uuid::Uuid::new_v4()));
+    fs::write(&tmp, updated).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, config_path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn install_cursor_hooks(
+    app: tauri::AppHandle,
+    uninstall: Option<bool>,
+) -> Result<String, String> {
+    let do_uninstall = uninstall.unwrap_or(false);
+    let data_dir = app.state::<Host>().dir.clone();
+    let bridges = materialize_bundled_bridges(&data_dir)?;
+    let script_path = bridges.join("cursor").join("nekoafk-cursor.mjs");
+    let config_path =
+        cursor_config_path().ok_or("Could not locate user home directory for ~/.cursor")?;
+    let script_str = script_path.to_string_lossy().to_string();
+    write_hook_config_safely(&config_path, "Cursor", |existing| {
+        merge_cursor_hooks(existing, &script_str, do_uninstall)
+    })?;
+    publish(&app);
+    Ok(if do_uninstall {
+        "NekoAFK hooks removed from Cursor hooks.json.".into()
+    } else {
+        format!(
+            "Cursor hooks installed in {}",
+            config_path.to_string_lossy()
+        )
+    })
+}
+
+#[tauri::command]
+pub fn install_codex_hooks(
+    app: tauri::AppHandle,
+    uninstall: Option<bool>,
+) -> Result<String, String> {
+    let do_uninstall = uninstall.unwrap_or(false);
+    let data_dir = app.state::<Host>().dir.clone();
+    let bridges = materialize_bundled_bridges(&data_dir)?;
+    let script_path = bridges.join("codex").join("nekoafk-codex.mjs");
+    let config_path =
+        codex_config_path().ok_or("Could not locate user home directory for ~/.codex")?;
+    let hook_cmd = format!("node \"{}\" --hook", script_path.to_string_lossy());
+    write_hook_config_safely(&config_path, "Codex", |existing| {
+        merge_codex_hooks(existing, &hook_cmd, do_uninstall)
+    })?;
+    publish(&app);
+    Ok(if do_uninstall {
+        "NekoAFK hooks removed from Codex hooks.json.".into()
+    } else {
+        format!(
+            "Codex hooks installed in {}. Run /hooks once in Codex CLI to trust them.",
+            config_path.to_string_lossy()
+        )
+    })
+}
+
+#[tauri::command]
+pub fn test_afk_webhook(url: String) -> Result<String, String> {
+    afk::send_webhook_blocking(
+        &url,
+        "NekoAFK Test Ping",
+        "Remote AFK alerts are connected. Only sanitized status updates are ever sent.",
+    )?;
+    Ok("Test ping sent successfully.".into())
+}
+
 #[tauri::command]
 pub fn focus_workspace_window(app: tauri::AppHandle) -> Result<(), String> {
     window_action(app, "focus-workspace".into())
@@ -723,5 +936,30 @@ mod tests {
             xml_escape("<script>&\"'"),
             "&lt;script&gt;&amp;&quot;&apos;"
         );
+    }
+    #[test]
+    fn merge_cursor_and_codex_hooks_preserve_existing_entries() {
+        let existing_cursor = r#"{"version":1,"hooks":{"stop":[{"command":"echo mine"}]}}"#;
+        let mc =
+            merge_cursor_hooks(Some(existing_cursor), "C:\\b\\nekoafk-cursor.mjs", false).unwrap();
+        assert!(mc.contains("echo mine"));
+        assert!(mc.contains("nekoafk-cursor.mjs"));
+        let rc = merge_cursor_hooks(Some(&mc), "", true).unwrap();
+        assert!(rc.contains("echo mine"));
+        assert!(!rc.contains("nekoafk-cursor.mjs"));
+
+        let existing_codex =
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo codex"}]}]}}"#;
+        let mx = merge_codex_hooks(
+            Some(existing_codex),
+            "node \"C:\\b\\nekoafk-codex.mjs\" --hook",
+            false,
+        )
+        .unwrap();
+        assert!(mx.contains("echo codex"));
+        assert!(mx.contains("nekoafk-codex.mjs"));
+        let rx = merge_codex_hooks(Some(&mx), "", true).unwrap();
+        assert!(rx.contains("echo codex"));
+        assert!(!rx.contains("nekoafk-codex.mjs"));
     }
 }

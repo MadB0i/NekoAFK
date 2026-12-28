@@ -25,6 +25,7 @@ pub struct Inner {
     pub fullscreen: bool,
     pub watcher: Option<Child>,
     pub last_toast_at: u64,
+    pub last_webhook_at: u64,
 }
 
 pub struct Host {
@@ -53,27 +54,48 @@ pub struct Snapshot {
     pub verification_running: bool,
     pub bridge_installed: bool,
     pub claude_hooks_installed: bool,
+    pub cursor_hooks_installed: bool,
+    pub codex_hooks_installed: bool,
     pub watcher_running: bool,
     pub desktop_paused: bool,
     pub progress: progress::Progress,
 }
 
-pub fn claude_config_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("NEKOAFK_CLAUDE_CONFIG_DIR") {
-        return Some(PathBuf::from(dir).join("settings.json"));
+fn home_config_path(env_override: &str, folder: &str, filename: &str) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(env_override) {
+        return Some(PathBuf::from(dir).join(filename));
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(home).join(".claude").join("settings.json"))
+    Some(PathBuf::from(home).join(folder).join(filename))
+}
+
+pub fn claude_config_path() -> Option<PathBuf> {
+    home_config_path("NEKOAFK_CLAUDE_CONFIG_DIR", ".claude", "settings.json")
+}
+
+pub fn cursor_config_path() -> Option<PathBuf> {
+    home_config_path("NEKOAFK_CURSOR_CONFIG_DIR", ".cursor", "hooks.json")
+}
+
+pub fn codex_config_path() -> Option<PathBuf> {
+    home_config_path("NEKOAFK_CODEX_CONFIG_DIR", ".codex", "hooks.json")
+}
+
+fn config_contains(path: Option<PathBuf>, marker: &str) -> bool {
+    path.and_then(|p| std::fs::read_to_string(p).ok())
+        .is_some_and(|raw| raw.contains(marker))
 }
 
 pub fn claude_hooks_installed() -> bool {
-    let Some(path) = claude_config_path() else {
-        return false;
-    };
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    raw.contains("nekoafk-claude.mjs")
+    config_contains(claude_config_path(), "nekoafk-claude.mjs")
+}
+
+pub fn cursor_hooks_installed() -> bool {
+    config_contains(cursor_config_path(), "nekoafk-cursor.mjs")
+}
+
+pub fn codex_hooks_installed() -> bool {
+    config_contains(codex_config_path(), "nekoafk-codex.mjs")
 }
 
 pub fn watcher_is_running(h: &mut Inner) -> bool {
@@ -131,6 +153,8 @@ pub fn snapshot(host: &Host) -> Snapshot {
                 .join(".opencode/plugins/nekoafk.js")
                 .is_file(),
         claude_hooks_installed: claude_hooks_installed(),
+        cursor_hooks_installed: cursor_hooks_installed(),
+        codex_hooks_installed: codex_hooks_installed(),
         watcher_running,
         desktop_paused: h.fullscreen,
     }
