@@ -1,6 +1,6 @@
 //! A single presentation model for the HUD and dock. Counts are plan steps,
 //! never an estimate of effort or proof that a task has been completed.
-use crate::model::Session;
+use crate::model::{adapter_display_name, sanitize_text, Session};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -20,34 +20,21 @@ pub struct Progress {
     pub plan: Option<Plan>,
     pub started_at: Option<u64>,
 }
-fn agent_name(session: Option<&Session>) -> &'static str {
-    match session.map(|s| s.adapter.as_str()) {
-        Some("antigravity") => "Antigravity",
-        Some("claudecode" | "claude") => "Claude Code",
-        Some("codex") => "Codex",
-        Some("zai") => "Zai",
-        Some("cursor") => "Cursor",
-        Some("generic") => "Agent",
-        _ => "OpenCode",
-    }
-}
 
 pub fn derive(session: Option<&Session>, connected: bool, state: &str) -> Progress {
-    let agent = agent_name(session);
+    let agent = session.map_or("Agent", |s| adapter_display_name(&s.adapter));
     let mut p = Progress {
         session_key: session.map(|s| s.key.clone()),
         context: session
             .map(|s| {
+                let folder = s
+                    .workspace
+                    .rsplit(['/', '\\'])
+                    .find(|v| !v.is_empty())
+                    .unwrap_or("Workspace");
                 format!(
                     "{} · {}",
-                    s.workspace
-                        .rsplit(['/', '\\'])
-                        .find(|v| !v.is_empty())
-                        .unwrap_or("Workspace")
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(32)
-                        .collect::<String>(),
+                    sanitize_text(folder, 32),
                     s.id.chars()
                         .rev()
                         .take(6)
@@ -58,14 +45,14 @@ pub fn derive(session: Option<&Session>, connected: bool, state: &str) -> Progre
                         .collect::<String>()
                 )
             })
-            .unwrap_or_else(|| agent.into()),
+            .unwrap_or_else(|| "NekoAFK".into()),
         activity: if connected {
             "Waiting for a session"
         } else {
-            "Bridge offline"
+            "No agent connected"
         }
         .into(),
-        detail: format!("Connect {} in Settings", agent),
+        detail: "Connect an agent in Settings".into(),
         tone: "quiet".into(),
         connected,
         plan: None,
@@ -362,5 +349,17 @@ mod tests {
         let s = m.sessions.values().next().unwrap();
         assert_eq!(s.tasks, Some((1, 2)));
         assert_eq!(derive(Some(s), true, "claimed").plan.unwrap().completed, 1);
+    }
+
+    #[test]
+    fn windsurf_adapter_renders_proper_agent_name() {
+        let mut m = Engine::default();
+        emit(
+            &mut m,
+            serde_json::json!({"id":"ws","adapter":"windsurf","kind":"permission","request":"r1"}),
+        );
+        let s = m.sessions.values().next().unwrap();
+        let p = derive(Some(s), true, "permission");
+        assert_eq!(p.detail, "Answer in Windsurf");
     }
 }

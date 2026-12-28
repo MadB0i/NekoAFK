@@ -1,17 +1,83 @@
 use crate::model::Config;
 use sha2::{Digest, Sha256};
-use std::{fs, io::Read, path::Path};
+use std::{fs, io::Read, path::Path, thread, time::Duration};
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    "vendor",
+    "venv",
+    ".venv",
+    "bin",
+    "obj",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".cache",
+    ".gradle",
+    ".idea",
+    ".vscode",
+    ".opencode",
+    ".artifacts",
+    ".zcode",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+];
+
+pub fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
 
 pub fn save(dir: &Path, config: &Config) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join("settings.json.tmp");
+    let tmp = dir.join(format!(
+        "settings.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
     let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
+    if let Err(e) = std::io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
     drop(file);
-    fs::rename(tmp, dir.join("settings.json")).map_err(|e| e.to_string())
+    let target = dir.join("settings.json");
+    let mut last_err = None;
+    for attempt in 0..4 {
+        match fs::rename(&tmp, &target) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 3 {
+                    thread::sleep(Duration::from_millis(15 * (attempt as u64 + 1)));
+                }
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(last_err.unwrap().to_string())
 }
+
 pub fn load(dir: &Path) -> (Config, Option<String>) {
     let file = dir.join("settings.json");
     match fs::read(&file) {
@@ -39,6 +105,7 @@ pub fn load(dir: &Path) -> (Config, Option<String>) {
         ),
     }
 }
+
 pub fn same_workspace(a: &str, b: &str) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a
@@ -48,7 +115,8 @@ pub fn same_workspace(a: &str, b: &str) -> bool {
     }
 }
 
-// Ignore generated/dependency/archive folders, then hash actual source bytes.
+// Ignore generated/dependency/cache folders, reject symlinks and NTFS reparse points,
+// then hash actual source bytes.
 pub fn fingerprint(root: &Path) -> Result<Vec<u8>, String> {
     fn walk(
         dir: &Path,
@@ -65,27 +133,17 @@ pub fn fingerprint(root: &Path) -> Result<Vec<u8>, String> {
         for e in files {
             let name = e.file_name();
             let name = name.to_string_lossy();
-            if [
-                ".git",
-                "node_modules",
-                "target",
-                "dist",
-                "archive",
-                ".artifacts",
-                ".opencode",
-                "__pycache__",
-                ".venv",
-            ]
-            .contains(&name.as_ref())
-            {
+            if IGNORED_DIRS.contains(&name.as_ref()) {
                 continue;
             }
-            let ty = e
-                .file_type()
-                .map_err(|_| "Cannot inspect workspace entry")?;
-            if ty.is_symlink() {
-                return Err("Source symlink cannot be independently fingerprinted".into());
+            let meta =
+                fs::symlink_metadata(e.path()).map_err(|_| "Cannot inspect workspace entry")?;
+            if is_reparse_or_symlink(&meta) {
+                return Err(
+                    "Source symlink or junction cannot be independently fingerprinted".into(),
+                );
             }
+            let ty = meta.file_type();
             if ty.is_dir() {
                 walk(&e.path(), root, hash, count, bytes)?;
             } else if ty.is_file() {
@@ -166,10 +224,15 @@ mod tests {
             .starts_with("settings.corrupt")));
     }
     #[test]
-    fn fingerprint_catches_same_length_edits() {
+    fn fingerprint_catches_same_length_edits_and_ignores_cache_dirs() {
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("source.txt"), "abc").unwrap();
         let a = fingerprint(d.path()).unwrap();
+        fs::create_dir_all(d.path().join("coverage")).unwrap();
+        fs::write(d.path().join("coverage/report.json"), "generated").unwrap();
+        fs::create_dir_all(d.path().join(".pytest_cache")).unwrap();
+        fs::write(d.path().join(".pytest_cache/state"), "cache").unwrap();
+        assert_eq!(a, fingerprint(d.path()).unwrap());
         fs::write(d.path().join("source.txt"), "xyz").unwrap();
         assert_ne!(a, fingerprint(d.path()).unwrap());
     }

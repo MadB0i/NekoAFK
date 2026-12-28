@@ -9,6 +9,66 @@ pub fn now() -> u64 {
         .as_millis() as u64
 }
 
+pub fn sanitize_text(input: &str, max_chars: usize) -> String {
+    input
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect()
+}
+
+/// Normalize workspace paths so Windows casing, slashes, and trailing separators
+/// map to a single session key and workspace profile.
+pub fn normalize_workspace(raw: &str) -> String {
+    let cleaned = sanitize_text(raw.trim(), 4096);
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    let mut normalized = cleaned.replace('\\', "/");
+    while normalized.ends_with('/') && normalized.len() > 1 {
+        if normalized.len() == 3 && normalized.as_bytes()[1] == b':' {
+            break;
+        }
+        normalized.pop();
+    }
+    while normalized.contains("//") && !normalized.starts_with("//") {
+        normalized = normalized.replace("//", "/");
+    }
+    // Strip trailing "/." segments cleanly.
+    while normalized.ends_with("/.") && normalized.len() > 2 {
+        normalized.truncate(normalized.len() - 2);
+    }
+    if cfg!(windows) {
+        normalized.to_ascii_lowercase()
+    } else {
+        normalized
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WorkspaceProfile {
+    pub verify_program: String,
+    pub verify_args: Vec<String>,
+    pub verify_timeout: u64,
+    pub auto_verify: bool,
+}
+
+impl WorkspaceProfile {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(5..=600).contains(&self.verify_timeout) {
+            return Err("Verification timeout must be 5 to 600 seconds".into());
+        }
+        if self.verify_args.len() > 100 || self.verify_args.iter().any(|a| a.len() > 4096) {
+            return Err("Verification arguments are too long".into());
+        }
+        if self.verify_program.len() > 4096 {
+            return Err("Executable path is too long".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -33,6 +93,10 @@ pub struct Settings {
     pub hud_collapsed: bool,
     pub sfx_enabled: bool,
     pub theme: String,
+    pub color_scheme: String,
+    pub notifications_enabled: bool,
+    pub speech_bubble_enabled: bool,
+    pub onboarding_completed: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -58,6 +122,10 @@ impl Default for Settings {
             hud_collapsed: false,
             sfx_enabled: true,
             theme: "amber".into(),
+            color_scheme: "system".into(),
+            notifications_enabled: true,
+            speech_bubble_enabled: true,
+            onboarding_completed: false,
         }
     }
 }
@@ -80,6 +148,9 @@ impl Settings {
             && !["amber", "cyan", "emerald", "sakura"].contains(&self.theme.as_str())
         {
             return Err("Choose Amber, Cyan, Emerald or Sakura theme".into());
+        }
+        if !["system", "light", "dark"].contains(&self.color_scheme.as_str()) {
+            return Err("Choose System, Light or Dark color mode".into());
         }
         if !self.scale.is_finite() || !(0.5..=2.).contains(&self.scale) {
             return Err("Scale must be between 50 and 200 percent".into());
@@ -112,6 +183,46 @@ pub struct Placement {
 pub struct Config {
     pub settings: Settings,
     pub placements: BTreeMap<String, Placement>,
+    pub workspace_profiles: BTreeMap<String, WorkspaceProfile>,
+}
+
+impl Config {
+    pub fn store_current_workspace_profile(&mut self) {
+        let key = normalize_workspace(&self.settings.workspace);
+        if key.is_empty() {
+            return;
+        }
+        self.workspace_profiles.insert(
+            key,
+            WorkspaceProfile {
+                verify_program: self.settings.verify_program.clone(),
+                verify_args: self.settings.verify_args.clone(),
+                verify_timeout: self.settings.verify_timeout,
+                auto_verify: self.settings.auto_verify,
+            },
+        );
+        while self.workspace_profiles.len() > 64 {
+            if let Some(first) = self.workspace_profiles.keys().next().cloned() {
+                self.workspace_profiles.remove(&first);
+            }
+        }
+    }
+
+    pub fn load_workspace_profile(&mut self, workspace: &str) -> bool {
+        let key = normalize_workspace(workspace);
+        if let Some(profile) = self.workspace_profiles.get(&key) {
+            if profile.validate().is_ok() {
+                self.settings.verify_program = profile.verify_program.clone();
+                self.settings.verify_args = profile.verify_args.clone();
+                self.settings.verify_timeout = profile.verify_timeout;
+                self.settings.auto_verify = profile.auto_verify
+                    && !workspace.is_empty()
+                    && !profile.verify_program.trim().is_empty();
+                return true;
+            }
+        }
+        false
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -144,14 +255,23 @@ pub struct ToolObservation {
     pub started_at: u64,
 }
 pub fn tool_label(tool: &str) -> &'static str {
-    match tool {
-        "bash" | "shell" => "Shell",
-        "edit" | "write" | "apply_patch" | "patch" | "multiedit" => "File edit",
-        "read" => "File read",
-        "glob" | "grep" => "File search",
-        "webfetch" | "websearch" => "Web lookup",
+    match tool.to_ascii_lowercase().as_str() {
+        "bash" | "shell" | "powershell" | "cmd" | "terminal" | "run_command" => "Shell",
+        "edit"
+        | "write"
+        | "edit_file"
+        | "write_file"
+        | "replace_file_content"
+        | "multi_replace_file_content"
+        | "write_to_file"
+        | "apply_patch"
+        | "patch"
+        | "multiedit" => "File edit",
+        "read" | "read_file" | "view_file" => "File read",
+        "glob" | "grep" | "find_by_name" | "grep_search" => "File search",
+        "webfetch" | "websearch" | "search_web" => "Web lookup",
         "todowrite" | "todoread" => "Plan update",
-        "task" => "Subagent",
+        "task" | "invoke_subagent" => "Subagent",
         _ => "Tool",
     }
 }
@@ -183,6 +303,8 @@ pub struct Session {
     pub outcome: Option<String>,
     #[serde(skip)]
     results: BTreeMap<String, (Option<i64>, bool, bool)>,
+    #[serde(skip)]
+    last_auto_verify: Option<(u64, u64)>,
 }
 impl Session {
     #[cfg(test)]
@@ -235,6 +357,15 @@ impl Session {
             },
         );
     }
+    pub fn allow_auto_verify(&mut self, at: u64, cooldown_ms: u64) -> bool {
+        if let Some((prev_rev, prev_at)) = self.last_auto_verify {
+            if prev_rev == self.revision || at.saturating_sub(prev_at) < cooldown_ms {
+                return false;
+            }
+        }
+        self.last_auto_verify = Some((self.revision, at));
+        true
+    }
     fn record(&mut self, at: u64, text: String) {
         self.activity.push_front(Activity { at, text });
         self.activity.truncate(40);
@@ -285,6 +416,7 @@ pub const SUPPORTED_ADAPTERS: &[&str] = &[
     "codex",
     "zai",
     "cursor",
+    "windsurf",
     "generic",
 ];
 
@@ -295,16 +427,23 @@ pub fn adapter_display_name(adapter: &str) -> &'static str {
         "codex" => "Codex",
         "zai" => "Zai",
         "cursor" => "Cursor",
+        "windsurf" => "Windsurf",
         "generic" => "Agent",
         _ => "OpenCode",
     }
 }
 
+pub const AUTO_VERIFY_COOLDOWN_MS: u64 = 15_000;
+const MAX_FUTURE_SKEW_MS: u64 = 5_000;
+const MAX_PAST_AGE_MS: u64 = 90_000;
+
 impl Engine {
-    pub fn ingest(&mut self, e: Evidence, at: u64) -> Option<String> {
+    pub fn ingest(&mut self, mut e: Evidence, at: u64) -> Option<String> {
         if e.version != 1
             || !SUPPORTED_ADAPTERS.contains(&e.adapter.as_str())
+            || e.id.is_empty()
             || e.id.len() > 256
+            || e.source.is_empty()
             || e.source.len() > 128
             || e.session.len() > 256
             || e.workspace.len() > 4096
@@ -346,12 +485,18 @@ impl Engine {
             || e.outcome.as_ref().is_some_and(|v| {
                 !["unknown", "reported_pass", "failed", "interrupted"].contains(&v.as_str())
             })
-            || e.timestamp > at + 30_000
-            || at.saturating_sub(e.timestamp) > 90_000
+            || e.timestamp > at.saturating_add(MAX_FUTURE_SKEW_MS)
+            || at.saturating_sub(e.timestamp) > MAX_PAST_AGE_MS
             || self.seen.contains(&e.id)
         {
             return None;
         }
+        // Clamp minor positive clock skew to host receive time so a future-dated
+        // event cannot suppress subsequent real events.
+        let event_ts = e.timestamp.min(at);
+        e.workspace = sanitize_text(e.workspace.trim(), 4096);
+        e.session = sanitize_text(&e.session, 256);
+
         let allowed = [
             "connected",
             "heartbeat",
@@ -389,7 +534,7 @@ impl Engine {
             if self
                 .sources
                 .get(&e.source)
-                .is_some_and(|at| *at <= e.timestamp)
+                .is_some_and(|prev| *prev <= event_ts)
             {
                 self.sources.remove(&e.source);
             }
@@ -403,18 +548,19 @@ impl Engine {
         }
         self.sources
             .entry(e.source.clone())
-            .and_modify(|at| *at = (*at).max(e.timestamp))
-            .or_insert(e.timestamp);
+            .and_modify(|prev| *prev = (*prev).max(event_ts))
+            .or_insert(event_ts);
         if e.session.is_empty() {
             return None;
         }
-        let key = format!("{}|{}|{}", e.adapter, e.workspace, e.session);
+        let ws_key = normalize_workspace(&e.workspace);
+        let key = format!("{}|{}|{}", e.adapter, ws_key, e.session);
         // Validate recovery before changing the session's source or clearing its
         // evidence. Transport freshness is not work-observation freshness.
         if e.kind == "snapshot" {
             let observed = e.observed_at.unwrap_or(0);
             if observed == 0
-                || observed > e.timestamp
+                || observed > event_ts
                 || self
                     .sessions
                     .get(&key)
@@ -454,9 +600,9 @@ impl Engine {
             source: e.source.clone(),
             state: "idle".into(),
             last_activity: if e.kind == "snapshot" {
-                e.observed_at.unwrap_or(e.timestamp).min(e.timestamp)
+                e.observed_at.unwrap_or(event_ts).min(event_ts)
             } else {
-                e.timestamp
+                event_ts
             },
             revision: 0,
             tasks: None,
@@ -471,8 +617,9 @@ impl Engine {
             tool_details: BTreeMap::new(),
             outcome: None,
             results: BTreeMap::new(),
+            last_auto_verify: None,
         });
-        if e.timestamp < s.last_activity {
+        if event_ts < s.last_activity {
             return None;
         }
         let new_source = s.source != e.source;
@@ -488,7 +635,7 @@ impl Engine {
         }
         if e.kind == "snapshot" {
             let observed = e.observed_at.unwrap_or(0);
-            if observed == 0 || observed > e.timestamp || observed < s.last_activity {
+            if observed == 0 || observed > event_ts || observed < s.last_activity {
                 return None;
             }
             let status = e.status.as_deref().unwrap_or("idle");
@@ -508,11 +655,6 @@ impl Engine {
             {
                 return None;
             }
-            // Equal snapshots refresh only the source lease, never revise work,
-            // repeat failures, fabricate recent activity or invalidate proof.
-            // A first claim can legitimately have revision zero. Only a newly
-            // created session or replacement source needs hydration when the
-            // observation times match. Source replacement invalidates old proof.
             if observed > s.last_activity || new_session || new_source {
                 s.revision += 1;
                 s.last_activity = observed;
@@ -526,7 +668,7 @@ impl Engine {
                     .tool_details
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|(key, _)| s.operations.contains_key(key))
+                    .filter(|(k, _)| s.operations.contains_key(k))
                     .collect();
                 s.outcome = e.outcome;
                 s.permissions = e.requests.unwrap_or_default().into_iter().collect();
@@ -537,7 +679,7 @@ impl Engine {
                     }
                 }
                 s.record(
-                    e.timestamp,
+                    event_ts,
                     format!(
                         "Session context recovered from {}; completion still requires a local check",
                         adapter_display_name(&s.adapter)
@@ -546,19 +688,17 @@ impl Engine {
             }
             return None;
         }
-        if let Some(op) = e.operation.as_ref() {
-            let op = format!("{}:{}", s.source, op);
+        if let Some(op_raw) = e.operation.as_ref() {
+            let op = format!("{}:{}", s.source, op_raw);
             if ["tool_finished", "failure"].contains(&e.kind.as_str()) {
-                s.operations.remove(e.operation.as_ref().unwrap());
-                s.tool_details.remove(e.operation.as_ref().unwrap());
+                s.operations.remove(op_raw);
+                s.tool_details.remove(op_raw);
                 let failed = e.kind == "failure";
                 if let Some((exit, was_failed, was_testing)) = s.results.get(&op) {
                     if *was_failed || exit.is_some() && !failed || e.exit_code.is_none() && !failed
                     {
                         return None;
                     }
-                    // Conflicting successful and failed terminal evidence is
-                    // resolved conservatively: a later error invalidates success.
                     if failed && *exit == Some(0) && *was_testing {
                         s.tests_passed = s.tests_passed.saturating_sub(1);
                     }
@@ -575,18 +715,17 @@ impl Engine {
                 if s.results.contains_key(&op) {
                     return None;
                 }
-                s.operations
-                    .insert(e.operation.clone().unwrap(), e.kind.clone());
+                s.operations.insert(op_raw.clone(), e.kind.clone());
                 s.tool_details
-                    .entry(e.operation.clone().unwrap())
+                    .entry(op_raw.clone())
                     .or_insert_with(|| ToolObservation {
                         label: tool_label(e.tool.as_deref().unwrap_or("")).into(),
-                        started_at: e.timestamp,
+                        started_at: event_ts,
                     });
             }
         }
         if e.kind != "heartbeat" && e.kind != "connected" {
-            s.last_activity = e.timestamp;
+            s.last_activity = event_ts;
         }
         let mut claim = None;
         match e.kind.as_str() {
@@ -602,7 +741,7 @@ impl Engine {
                     s.verification = "not_run".into();
                 }
                 s.record(
-                    e.timestamp,
+                    event_ts,
                     format!("Session closed in {}", adapter_display_name(&s.adapter)),
                 );
             }
@@ -615,7 +754,7 @@ impl Engine {
                 }
                 s.state = e.kind.clone();
                 s.record(
-                    e.timestamp,
+                    event_ts,
                     match e.kind.as_str() {
                         "editing" => "Editing tool started",
                         "testing" => "Test-like command started",
@@ -655,12 +794,12 @@ impl Engine {
                 if e.testing == Some(true) && e.exit_code == Some(0) {
                     s.tests_passed += 1;
                     s.record(
-                        e.timestamp,
+                        event_ts,
                         "Test-like command exited 0 (agent evidence)".into(),
                     );
                 } else {
                     s.record(
-                        e.timestamp,
+                        event_ts,
                         if e.exit_code.is_none() {
                             "Tool finished; exit code unavailable. No independent verification"
                         } else {
@@ -684,14 +823,12 @@ impl Engine {
                     s.verification = "not_run".into();
                 }
                 s.state = "failed".into();
-                s.record(
-                    e.timestamp,
-                    "Agent error or nonzero tool exit observed".into(),
-                );
+                s.record(event_ts, "Agent error or nonzero tool exit observed".into());
             }
             "permission" => {
                 if s.permissions.len() < 128 {
-                    s.permissions.insert(e.request.unwrap_or_default());
+                    s.permissions
+                        .insert(sanitize_text(&e.request.unwrap_or_default(), 256));
                 }
                 s.revision += 1;
                 if s.verification != "running" {
@@ -702,7 +839,7 @@ impl Engine {
                     s.claimed = false;
                 }
                 s.record(
-                    e.timestamp,
+                    event_ts,
                     format!(
                         "Permission requested in {}",
                         adapter_display_name(&s.adapter)
@@ -710,9 +847,10 @@ impl Engine {
                 );
             }
             "permission_resolved" => {
-                s.permissions.remove(&e.request.unwrap_or_default());
+                s.permissions
+                    .remove(&sanitize_text(&e.request.unwrap_or_default(), 256));
                 s.record(
-                    e.timestamp,
+                    event_ts,
                     format!(
                         "Permission answered in {}",
                         adapter_display_name(&s.adapter)
@@ -746,22 +884,21 @@ impl Engine {
                 s.claimed = true;
                 s.state = "claimed".into();
                 s.record(
-                    e.timestamp,
+                    event_ts,
                     "Assistant finished its response; completion is unverified".into(),
                 );
-                claim = Some(key);
+                if s.allow_auto_verify(at, AUTO_VERIFY_COOLDOWN_MS) {
+                    claim = Some(key);
+                }
             }
             "interrupted" => {
-                // Keep terminal tombstones for cancelled operations. A delayed
-                // tool callback must not resurrect them or count a passing exit.
-                // The blocking flag is private; no failure is added to telemetry.
-                for key in s.operations.keys() {
+                for op_key in s.operations.keys() {
                     s.results
-                        .insert(format!("{}:{}", s.source, key), (None, true, false));
+                        .insert(format!("{}:{}", s.source, op_key), (None, true, false));
                 }
                 while s.results.len() > 1000 {
-                    let key = s.results.keys().next().cloned().unwrap();
-                    s.results.remove(&key);
+                    let first = s.results.keys().next().cloned().unwrap();
+                    s.results.remove(&first);
                 }
                 s.operations.clear();
                 s.tool_details.clear();
@@ -774,7 +911,7 @@ impl Engine {
                     s.verification = "not_run".into();
                 }
                 s.record(
-                    e.timestamp,
+                    event_ts,
                     format!(
                         "{} reported an interrupted response; completion unverified",
                         adapter_display_name(&s.adapter)
@@ -949,9 +1086,16 @@ mod tests {
         assert_eq!(s.verification, "not_run");
     }
     #[test]
-    fn multi_agent_adapters_are_accepted_and_recorded() {
+    fn multi_agent_adapters_including_windsurf_are_accepted() {
         let mut m = Engine::default();
-        for adapter in ["antigravity", "claudecode", "codex", "zai"] {
+        for adapter in [
+            "antigravity",
+            "claudecode",
+            "codex",
+            "zai",
+            "cursor",
+            "windsurf",
+        ] {
             let ev: Evidence = serde_json::from_value(serde_json::json!({
                 "version": 1,
                 "adapter": adapter,
@@ -964,11 +1108,86 @@ mod tests {
             }))
             .unwrap();
             m.ingest(ev, 1000);
-            let key = format!("{}|D:/test-workspace|{}-sess", adapter, adapter);
+            let key = format!(
+                "{}|{}|{}-sess",
+                adapter,
+                normalize_workspace("D:/test-workspace"),
+                adapter
+            );
             let s = m.sessions.get(&key).expect("session exists");
             assert_eq!(s.adapter, adapter);
             assert_eq!(s.state, "editing");
         }
+        assert_eq!(adapter_display_name("windsurf"), "Windsurf");
+    }
+    #[test]
+    fn workspace_variants_and_control_chars_normalize_to_one_session() {
+        let mut m = Engine::default();
+        for (idx, ws) in [
+            "D:\\Project\\",
+            "D:/Project",
+            "D:/Project/.",
+            "D:/Project\n",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut e = event("editing", &format!("ws-{idx}"));
+            e.workspace = (*ws).into();
+            e.timestamp = 1000 + idx as u64;
+            m.ingest(e, 1000 + idx as u64);
+        }
+        assert_eq!(m.sessions.len(), 1);
+        let s = m.sessions.values().next().unwrap();
+        assert!(!s.workspace.contains('\n'));
+    }
+    #[test]
+    fn future_timestamp_beyond_skew_is_rejected_and_minor_skew_is_clamped() {
+        let mut m = Engine::default();
+        let mut too_future = event("editing", "future-bad");
+        too_future.timestamp = 10_000;
+        assert!(m.ingest(too_future, 1000).is_none());
+        assert!(m.sessions.is_empty());
+
+        let mut minor = event("editing", "future-minor");
+        minor.timestamp = 4000;
+        m.ingest(minor, 1000);
+        assert_eq!(m.sessions.values().next().unwrap().last_activity, 1000);
+    }
+    #[test]
+    fn rapid_claimed_events_are_rate_limited_for_auto_verify() {
+        let mut m = Engine::default();
+        let mut c1 = event("claimed", "claim-1");
+        c1.timestamp = 1000;
+        assert!(m.ingest(c1, 1000).is_some());
+
+        let mut c2 = event("claimed", "claim-2");
+        c2.timestamp = 2000;
+        assert!(m.ingest(c2, 2000).is_none());
+
+        let mut work = event("editing", "work-2");
+        work.timestamp = 3000;
+        m.ingest(work, 3000);
+        let mut c3 = event("claimed", "claim-3");
+        c3.timestamp = 4000;
+        assert!(m.ingest(c3, 4000).is_none()); // Within cooldown window.
+
+        let mut c4 = event("claimed", "claim-4");
+        c4.timestamp = 20_000;
+        assert!(m.ingest(c4, 20_000).is_some()); // Revision changed & cooldown elapsed.
+    }
+    #[test]
+    fn workspace_profiles_round_trip_per_normalized_path() {
+        let mut c = Config::default();
+        c.settings.workspace = "D:\\Alpha\\".into();
+        c.settings.verify_program = "cargo".into();
+        c.settings.verify_args = vec!["test".into()];
+        c.settings.verify_timeout = 90;
+        c.store_current_workspace_profile();
+        c.settings.verify_program = "npm".into();
+        assert!(c.load_workspace_profile("D:/Alpha"));
+        assert_eq!(c.settings.verify_program, "cargo");
+        assert_eq!(c.settings.verify_timeout, 90);
     }
     #[test]
     fn duplicates_and_stale_events_are_ignored() {
