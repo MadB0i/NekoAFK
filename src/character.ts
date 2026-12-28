@@ -22,12 +22,20 @@ export class Character {
  private activeProp='';private propChanged=0;private priorOpacity=0;private lastPropOpacity=0;
  private system=matchMedia('(prefers-reduced-motion: reduce)');
  private follow={earL:0,earR:0,tail:0,curl:0,charm:0};
+ private onSystemChange=()=>this.refresh();
  constructor(root:HTMLElement,seed=crypto.getRandomValues(new Uint32Array(1))[0]){
   this.root=root;this.director=new Director(seed);
   this.rig=(root.querySelector('svg') as (SVGElement&{dataset?:DOMStringMap})|null)?.dataset?.character==='robot'?'robot':'cat';
   for(const id of ['rig','torso','body','head','face-features','muzzle','tail-outline','tail-fur','tail-light','ear-left','ear-right','arm-left','arm-right','paw-left','paw-right','paw-pad','eye-left','eye-right','lid-left','lid-right','lash-left','lash-right','brow-left','brow-right','mouth','mouth-open','props-back','props-front','charm','ground-shadow'])this.parts[id]=root.querySelector<SVGElement>(`#${id}`)!;
   this.pupils=Array.from(root.querySelectorAll<SVGElement>('.pupil'));
-  this.system.addEventListener('change',()=>this.refresh());
+  this.system.addEventListener('change',this.onSystemChange);
+ }
+ destroy(){
+  this.suspended=true;
+  if(this.frameId)cancelAnimationFrame(this.frameId);
+  clearTimeout(this.timerId);
+  this.frameId=0;this.timerId=0;
+  this.system.removeEventListener?.('change',this.onSystemChange);
  }
  pet(){
   if(this.suspended) return;
