@@ -24,7 +24,7 @@ export function companionView() {
 }
 
 export function dockView() {
-  return `<header id="handle"><div class="title"><i data-lucide="grip-vertical"></i>NekoAFK</div><nav aria-label="Telemetry controls">${iconButton('focus-workspace','external-link','Focus workspace IDE')}${iconButton('toggle-collapse','chevron-up','Collapse dock')}${iconButton('toggle-attach','unplug','Detach dock')}${iconButton('toggle-pin','pin','Pin dock')}${iconButton('settings','settings','Settings')}${iconButton('hide-dock','x','Hide telemetry')}</nav></header><main>${error}<div class="dock-companion-bar"><span class="dock-companion-label"><i data-lucide="cat"></i> Companion</span><div class="dock-companion-pills" role="radiogroup" aria-label="Choose active companion"><button type="button" class="dock-char-pill" data-character="kuro" title="Kuro (Anime Catgirl)">Kuro</button><button type="button" class="dock-char-pill" data-character="cat" title="Neko (Midnight Cat)">Neko</button><button type="button" class="dock-char-pill" data-character="robot" title="Nova (Robot)">Nova</button></div></div><section id="sessionStrip" class="session-strip expanded" aria-label="Active sessions" hidden></section><section class="dock-summary"><div class="agent-line"><span class="agent-name"><span id="dockAgentName">NekoAFK</span><span id="compactContext"></span></span><span class="connection-chip"><span id="connectionDot" class="status-dot"></span><span id="bridgeLabel">Offline</span></span></div><h1 id="state" aria-live="polite">Connecting</h1><p class="muted" id="connection">Waiting for the desktop host</p><div class="expanded"><div class="workspace-line" title="Connected workspace folder"><i data-lucide="folder"></i><span id="workspace" class="mono">No workspace connected</span><button type="button" id="dockBrowse" class="dock-browse-btn" title="Choose workspace folder"><i data-lucide="folder-open"></i> Change</button></div><label class="sr-only" for="session">Observed session</label><select id="session"><option>No observed sessions</option></select></div></section>${dockProgressView()}<section class="verification-block expanded"><i data-lucide="shield-check"></i><div><h2>Local verification</h2><p class="muted" id="verification">No independent check has run</p><div class="row"><button id="verify" class="primary" type="button"><i data-lucide="play"></i>Verify locally</button><button id="cancel" type="button" hidden><i data-lucide="square"></i>Cancel</button><button id="viewLog" type="button" class="icon" title="View verification output log" aria-label="View verification output log"><i data-lucide="folder-open"></i></button></div><p id="verifyHint" class="hint"></p><div id="logDrawer" class="log-drawer" hidden><div class="log-header"><strong>verification.log</strong><button type="button" id="closeLog" class="icon" title="Close output log" aria-label="Close output log"><i data-lucide="x"></i></button></div><pre id="logContent" class="mono" tabindex="0"></pre></div></div></section><section class="activity-section expanded"><div class="row spread"><h2>Activity evidence</h2><div class="row"><button type="button" id="latestActivity" class="latest-activity" aria-label="Jump to latest activity" hidden><i data-lucide="chevron-up"></i>Latest</button><span id="eventCount" class="muted"></span></div></div><p id="emptyActivity" class="hint">Activity will appear when an agent connects.</p><ol id="activity" class="activity" role="log" aria-live="polite" tabindex="0" aria-label="Recent activity evidence"></ol></section></main><footer id="footer">Local evidence only</footer>`;
+  return `<header id="handle"><div class="title"><i data-lucide="grip-vertical"></i>NekoAFK</div><nav aria-label="Telemetry controls">${iconButton('focus-workspace','external-link','Focus workspace IDE')}${iconButton('toggle-collapse','chevron-up','Collapse dock')}${iconButton('toggle-attach','unplug','Detach dock')}${iconButton('toggle-pin','pin','Pin dock')}${iconButton('settings','settings','Settings')}${iconButton('hide-dock','x','Hide telemetry')}</nav></header><main>${error}<div class="dock-companion-bar"><span class="dock-companion-label"><i data-lucide="cat"></i> Companion</span><div class="dock-companion-pills" role="radiogroup" aria-label="Choose active companion"><button type="button" role="radio" aria-checked="false" class="dock-char-pill" data-character="kuro" title="Kuro (Anime Catgirl)">Kuro</button><button type="button" role="radio" aria-checked="false" class="dock-char-pill" data-character="cat" title="Neko (Midnight Cat)">Neko</button><button type="button" role="radio" aria-checked="false" class="dock-char-pill" data-character="robot" title="Nova (Robot)">Nova</button></div></div><section id="sessionStrip" class="session-strip expanded" aria-label="Active sessions" hidden></section><section class="dock-summary"><div class="agent-line"><span class="agent-name"><span id="dockAgentName">NekoAFK</span><span id="compactContext"></span></span><span class="connection-chip"><span id="connectionDot" class="status-dot"></span><span id="bridgeLabel">Offline</span></span></div><h1 id="state" aria-live="polite">Connecting</h1><p class="muted" id="connection">Waiting for the desktop host</p><div class="expanded"><div class="workspace-line" title="Connected workspace folder"><i data-lucide="folder"></i><span id="workspace" class="mono">No workspace connected</span><button type="button" id="dockBrowse" class="dock-browse-btn" title="Choose workspace folder"><i data-lucide="folder-open"></i> Change</button></div><label class="sr-only" for="session">Observed session</label><select id="session"><option>No observed sessions</option></select></div></section>${dockProgressView()}<section class="verification-block expanded"><i data-lucide="shield-check"></i><div><h2>Local verification</h2><p class="muted" id="verification">No independent check has run</p><div class="row"><button id="verify" class="primary" type="button"><i data-lucide="play"></i>Verify locally</button><button id="cancel" type="button" hidden><i data-lucide="square"></i>Cancel</button><button id="viewLog" type="button" class="icon" title="View verification output log" aria-label="View verification output log"><i data-lucide="folder-open"></i></button></div><p id="verifyHint" class="hint"></p><div id="logDrawer" class="log-drawer" hidden><div class="log-header"><strong>verification.log</strong><button type="button" id="closeLog" class="icon" title="Close output log" aria-label="Close output log"><i data-lucide="x"></i></button></div><pre id="logContent" class="mono" tabindex="0"></pre></div></div></section><section class="activity-section expanded"><div class="row spread"><h2>Activity evidence</h2><div class="row"><button type="button" id="latestActivity" class="latest-activity" aria-label="Jump to latest activity" hidden><i data-lucide="chevron-up"></i>Latest</button><span id="eventCount" class="muted"></span></div></div><p id="emptyActivity" class="hint">Activity will appear when an agent connects.</p><div class="activity-log" role="log" aria-live="polite" aria-label="Recent activity evidence"><ol id="activity" class="activity" tabindex="0"></ol></div></section></main><footer id="footer">Local evidence only</footer>`;
 }
 
 export const sections: Record<string, { title: string; caption: string; icon: string }> = {
@@ -53,18 +53,18 @@ export function settingsView() {
     <main>
       ${error}
       <p id="notice" class="notice" hidden></p>
-      <section id="onboardingCard" class="onboarding-card" hidden aria-label="Quick setup guide">
-        <div class="onboarding-head">
-          <div><p class="eyebrow">QUICK START</p><h2>Get running in 60 seconds</h2></div>
-          <button type="button" id="dismissOnboarding" class="ghost-btn">Got it</button>
-        </div>
-        <ol class="onboarding-steps">
-          <li><strong>Pick your companion</strong> in the Character tab (switches instantly).</li>
-          <li><strong>Choose a project folder</strong> and click one button below for OpenCode, Antigravity, or Claude Code.</li>
-          <li><strong>Pick a test preset</strong> in Verification so celebrations require real local proof.</li>
-        </ol>
-      </section>
       <section class="panel" id="panel-connections" aria-labelledby="sectionTitle">
+        <section id="onboardingCard" class="onboarding-card" hidden aria-label="Quick setup guide">
+          <div class="onboarding-head">
+            <div><p class="eyebrow">QUICK START</p><h2>Get running in 60 seconds</h2></div>
+            <button type="button" id="dismissOnboarding" class="ghost-btn">Got it</button>
+          </div>
+          <ol class="onboarding-steps">
+            <li><strong>Pick your companion</strong> in the Character tab (switches instantly).</li>
+            <li><strong>Choose a project folder</strong> and enable OpenCode, Antigravity, Claude Code, Cursor, or Codex below.</li>
+            <li><strong>Pick a test preset</strong> in Verification so celebrations require real local proof.</li>
+          </ol>
+        </section>
         <div class="connection-line">
           <div class="agent-mark" aria-hidden="true">&gt;_</div>
           <div class="agent-info"><strong>Local Agent Bridges</strong><p class="muted" id="bridgeStatus">Waiting for a local bridge connection.</p></div>
@@ -108,15 +108,31 @@ export function settingsView() {
                 <span id="claudeStatus" class="muted"></span>
               </div>
             </article>
+            <article class="integration-card">
+              <div class="integration-head"><strong>Cursor</strong><span class="badge" id="cursorBadge">Hooks</span></div>
+              <p class="hint">Merges sanitized lifecycle hooks (<code>afterFileEdit</code>, shell, <code>stop</code>) into <code>~/.cursor/hooks.json</code>.</p>
+              <div class="integration-actions">
+                <button type="button" id="installCursor"><i data-lucide="plug"></i><span id="cursorBtnLabel">Install hooks</span></button>
+                <button type="button" id="removeCursor" class="ghost-btn" hidden>Remove</button>
+                <span id="cursorStatus" class="muted"></span>
+              </div>
+            </article>
+            <article class="integration-card">
+              <div class="integration-head"><strong>OpenAI Codex CLI</strong><span class="badge" id="codexBadge">Hooks</span></div>
+              <p class="hint">Merges hooks into <code>~/.codex/hooks.json</code>. Run <code>/hooks</code> once in Codex CLI to trust them.</p>
+              <div class="integration-actions">
+                <button type="button" id="installCodex"><i data-lucide="plug"></i><span id="codexBtnLabel">Install hooks</span></button>
+                <button type="button" id="removeCodex" class="ghost-btn" hidden>Remove</button>
+                <span id="codexStatus" class="muted"></span>
+              </div>
+            </article>
           </div>
         </div>
         <details class="form-group">
-          <summary>SDK / manual adapters (Cursor · Windsurf · Codex · Zai)</summary>
-          <p class="hint">These adapters accept the same local schema-v1 spool events programmatically. Standalone IDE auto-hooks are not bundled yet, so they will not animate unless driven by a custom hook or script.</p>
+          <summary>SDK / manual adapters (Windsurf · Zai)</summary>
+          <p class="hint">These adapters accept the same local schema-v1 spool events programmatically when driven by a custom hook or script.</p>
           <ol class="steps">
-            <li><strong>Cursor:</strong> <code>integrations/cursor/nekoafk-cursor.mjs</code> (<code>CursorBridge</code>)</li>
             <li><strong>Windsurf:</strong> <code>integrations/windsurf/nekoafk-windsurf.mjs</code> (<code>WindsurfBridge</code>)</li>
-            <li><strong>Codex:</strong> <code>integrations/codex/nekoafk-codex.mjs</code> (<code>CodexBridge</code>)</li>
             <li><strong>Zai:</strong> <code>integrations/zai/nekoafk-zai.mjs</code> (<code>ZaiBridge</code>)</li>
           </ol>
         </details>
@@ -202,6 +218,18 @@ export function settingsView() {
           ${toggle('speechBubble','Show companion speech bubble','Display a compact status pill above your companion during key events.')}
           ${toggle('notifications','Windows AFK toast notifications','Notify you when an agent asks permission, fails, or passes verification.')}
         </div>
+        <div class="form-group">
+          <h2>Optional remote AFK ping</h2>
+          ${toggle('webhookEnabled','Send HTTPS webhook alerts when AFK','Off by default. Sends only sanitized state notices (never prompts, code, or paths).')}
+          <label for="webhookUrl">HTTPS webhook URL (ntfy.sh / Discord / Slack)</label>
+          <div class="workspace-input-row">
+            <input id="webhookUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/your-private-topic" aria-describedby="webhookHelp webhookError">
+            <button type="button" id="testWebhook" class="browse-btn">Test ping</button>
+          </div>
+          <p id="webhookHelp" class="hint">Public HTTPS only; rate-limited to 1 ping per 15 seconds. Local/private IPs are blocked.</p>
+          <p id="webhookError" class="field-error" hidden></p>
+          <p id="webhookStatus" class="hint" role="status"></p>
+        </div>
       </section>
       <section class="panel" id="panel-desktop" hidden>
         <div class="form-group">
@@ -211,6 +239,7 @@ export function settingsView() {
           ${toggle('clickThrough','Click-through companion','Mouse input passes through the companion. Turn off from the tray or here.')}
           ${toggle('dockPinned','Pin telemetry dock','Keep the dock above other windows independently.')}
           ${toggle('attached','Telemetry follows the companion','Dragging the dock detaches it automatically.')}
+          ${toggle('autostart','Launch on Windows sign-in','Start NekoAFK automatically in the background when you log in.')}
         </div>
         <div class="form-group">
           <h2>Window recovery</h2>

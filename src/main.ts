@@ -17,6 +17,7 @@ type Settings = {
   dock_pinned: boolean; dock_collapsed: boolean; hud_enabled: boolean; hud_collapsed: boolean;
   sfx_enabled?: boolean; theme?: string; color_scheme?: string;
   notifications_enabled?: boolean; speech_bubble_enabled?: boolean; onboarding_completed?: boolean;
+  autostart_enabled?: boolean; webhook_enabled?: boolean; webhook_url?: string;
 };
 type Session = {
   key: string; id: string; adapter: string; workspace: string; state: string;
@@ -28,7 +29,9 @@ type Snapshot = {
   settings: Settings; engine: { sessions: Record<string, Session>; selected: string | null };
   selected_state: string; connected: boolean; selected_connected: boolean;
   notice: string | null; data_dir: string; verification_running: boolean;
-  bridge_installed: boolean; claude_hooks_installed?: boolean; watcher_running?: boolean;
+  bridge_installed: boolean; claude_hooks_installed?: boolean;
+  cursor_hooks_installed?: boolean; codex_hooks_installed?: boolean;
+  watcher_running?: boolean;
   desktop_paused: boolean; progress: LiveProgress;
 };
 type VerifyPreset = { id: string; label: string; program: string; args: string[] };
@@ -68,13 +71,42 @@ function mountCharacter(kind: string) {
   if (surface !== 'neko' || !character || mountedCharacter === target) return;
   character.destroy();
   mountedCharacter = target;
+  const host = $('mascot');
   if (target === 'kuro') {
-    $('mascot').innerHTML = kuroMarkup();
-    character = new KuroCharacter($('mascot'));
+    host.innerHTML = kuroMarkup();
+    character = new KuroCharacter(host);
   } else {
-    $('mascot').innerHTML = mascotSvg(target);
-    character = new Character($('mascot'));
+    host.innerHTML = mascotSvg(target);
+    character = new Character(host);
   }
+  if (!current?.settings.reduced_motion) {
+    host.classList.remove('mascot-swap');
+    void host.offsetWidth;
+    host.classList.add('mascot-swap');
+  }
+}
+
+function spawnPetBurst(x: number, y: number) {
+  if (surface !== 'neko' || current?.settings.reduced_motion) return;
+  const stage = $('mascot');
+  if (!stage) return;
+  const rect = stage.getBoundingClientRect();
+  const burst = document.createElement('div');
+  burst.className = 'pet-burst';
+  burst.setAttribute('aria-hidden', 'true');
+  burst.style.left = `${Math.max(16, Math.min(rect.width - 16, x - rect.left))}px`;
+  burst.style.top = `${Math.max(16, Math.min(rect.height - 16, y - rect.top))}px`;
+  const glyphs = ['✦', '♥', '✦', '•', '♥'];
+  glyphs.forEach((glyph, idx) => {
+    const p = document.createElement('span');
+    p.textContent = glyph;
+    p.style.setProperty('--dx', `${(idx - 2) * 18}px`);
+    p.style.setProperty('--dy', `${-28 - (idx % 2) * 18}px`);
+    p.style.setProperty('--delay', `${idx * 35}ms`);
+    burst.append(p);
+  });
+  stage.append(burst);
+  window.setTimeout(() => burst.remove(), 760);
 }
 
 const agentDisplayName = (adapter?: string) => {
@@ -200,6 +232,9 @@ function settingsFromForm(): Settings {
     color_scheme: $<HTMLSelectElement>('colorScheme') ? $<HTMLSelectElement>('colorScheme').value : 'system',
     notifications_enabled: field('notifications') ? field('notifications').checked : true,
     speech_bubble_enabled: field('speechBubble') ? field('speechBubble').checked : true,
+    autostart_enabled: field('autostart') ? field('autostart').checked : false,
+    webhook_enabled: field('webhookEnabled') ? field('webhookEnabled').checked : false,
+    webhook_url: field('webhookUrl') ? field('webhookUrl').value.trim() : '',
   };
 }
 
@@ -291,13 +326,16 @@ function fill(s: Settings) {
   $('scaleValue').textContent = `${Math.round(s.scale * 100)}%`;
   if ($('theme')) $<HTMLSelectElement>('theme').value = s.theme || 'amber';
   if ($('colorScheme')) $<HTMLSelectElement>('colorScheme').value = s.color_scheme || 'system';
+  if (field('webhookUrl')) field('webhookUrl').value = s.webhook_url || '';
   for (const [id, val] of Object.entries({
     auto: s.auto_verify, top: s.always_on_top, transparent: s.transparent, attached: s.attached,
     motion: s.reduced_motion, clickThrough: s.click_through, dockPinned: s.dock_pinned,
     hudEnabled: s.hud_enabled, hudCollapsed: s.hud_collapsed,
     sfx: s.sfx_enabled !== false,
     notifications: s.notifications_enabled !== false,
-    speechBubble: s.speech_bubble_enabled !== false
+    speechBubble: s.speech_bubble_enabled !== false,
+    autostart: !!s.autostart_enabled,
+    webhookEnabled: !!s.webhook_enabled
   })) {
     if (field(id)) field(id).checked = val;
   }
@@ -319,20 +357,25 @@ function renderSessionStrip(s: Snapshot) {
     lastSessionStrip = '';
     return;
   }
-  const sig = JSON.stringify(sessions.map(item => [item.key, item.adapter, item.state, item.permissions.length, item.key === s.engine.selected]));
+  const sig = JSON.stringify(sessions.map(item => {
+    const isSel = item.key === s.engine.selected;
+    const st = isSel && !s.selected_connected ? 'disconnected' : (item.permissions.length ? 'permission' : item.state);
+    return [item.key, item.adapter, st, isSel];
+  }));
   if (sig === lastSessionStrip) return;
   lastSessionStrip = sig;
   strip.hidden = false;
   strip.replaceChildren(...sessions.map(item => {
     const btn = document.createElement('button');
-    const st = item.permissions.length ? 'permission' : item.state;
+    const isSel = item.key === s.engine.selected;
+    const st = isSel && !s.selected_connected ? 'disconnected' : (item.permissions.length ? 'permission' : item.state);
     btn.type = 'button';
-    btn.className = `session-pill${item.key === s.engine.selected ? ' active' : ''}`;
-    btn.dataset.tone = st === 'permission' || st === 'failed' ? 'alert' : st === 'verified' ? 'verified' : st === 'inactive' || st === 'closed' ? 'quiet' : 'working';
+    btn.className = `session-pill${isSel ? ' active' : ''}`;
+    btn.dataset.tone = st === 'permission' || st === 'failed' ? 'alert' : st === 'verified' ? 'verified' : st === 'inactive' || st === 'closed' || st === 'disconnected' ? 'quiet' : 'working';
     const dot = document.createElement('span');
     dot.className = 'session-pill-dot';
     const txt = document.createElement('span');
-    txt.textContent = `${agentDisplayName(item.adapter)} · ${labels[st] || st}`;
+    txt.textContent = `${agentDisplayName(item.adapter)} · ${st === 'disconnected' ? 'Offline' : (labels[st] || st)}`;
     btn.append(dot, txt);
     btn.title = `${item.workspace} / ${item.id}`;
     btn.addEventListener('click', () => {
@@ -525,6 +568,18 @@ function update(s: Snapshot) {
     $('claudeBtnLabel').textContent = claudeInstalled ? 'Reinstall hooks' : 'Install hooks';
     $('removeClaude').hidden = !claudeInstalled;
 
+    const cursorInstalled = !!s.cursor_hooks_installed;
+    $('cursorBadge').textContent = cursorInstalled ? 'Installed' : 'Hooks';
+    $('cursorBadge').classList.toggle('active', cursorInstalled);
+    $('cursorBtnLabel').textContent = cursorInstalled ? 'Reinstall hooks' : 'Install hooks';
+    $('removeCursor').hidden = !cursorInstalled;
+
+    const codexInstalled = !!s.codex_hooks_installed;
+    $('codexBadge').textContent = codexInstalled ? 'Installed' : 'Hooks';
+    $('codexBadge').classList.toggle('active', codexInstalled);
+    $('codexBtnLabel').textContent = codexInstalled ? 'Reinstall hooks' : 'Install hooks';
+    $('removeCodex').hidden = !codexInstalled;
+
     const watcherRunning = !!s.watcher_running;
     $('antigravityBadge').textContent = watcherRunning ? 'Running' : 'Watcher';
     $('antigravityBadge').classList.toggle('active', watcherRunning);
@@ -546,7 +601,12 @@ function update(s: Snapshot) {
 async function save() {
   const settings = settingsFromForm();
   try { await call('save_settings', { settings }); }
-  catch (e) { if (String(e).includes('Workspace folder')) return invalid('workspaceInput', String(e), 'workspaceError'); throw e; }
+  catch (e) {
+    const msg = String(e);
+    if (msg.includes('Workspace folder')) return invalid('workspaceInput', msg, 'workspaceError');
+    if (msg.toLowerCase().includes('webhook')) return invalid('webhookUrl', msg, 'webhookError');
+    throw e;
+  }
   dirty = false;
   $<HTMLButtonElement>('discard').disabled = true;
   $('saved').textContent = 'Settings saved locally';
@@ -614,6 +674,33 @@ if (surface === 'settings') {
     const msg = await call<string>('install_claude_hooks', { uninstall: true });
     $('claudeStatus').textContent = msg;
     update(await call<Snapshot>('get_snapshot'));
+  }));
+  $('installCursor')?.addEventListener('click', () => void busy($<HTMLButtonElement>('installCursor'), async () => {
+    const msg = await call<string>('install_cursor_hooks', { uninstall: false });
+    $('cursorStatus').textContent = msg;
+    update(await call<Snapshot>('get_snapshot'));
+  }));
+  $('removeCursor')?.addEventListener('click', () => void busy($<HTMLButtonElement>('removeCursor'), async () => {
+    const msg = await call<string>('install_cursor_hooks', { uninstall: true });
+    $('cursorStatus').textContent = msg;
+    update(await call<Snapshot>('get_snapshot'));
+  }));
+  $('installCodex')?.addEventListener('click', () => void busy($<HTMLButtonElement>('installCodex'), async () => {
+    const msg = await call<string>('install_codex_hooks', { uninstall: false });
+    $('codexStatus').textContent = msg;
+    update(await call<Snapshot>('get_snapshot'));
+  }));
+  $('removeCodex')?.addEventListener('click', () => void busy($<HTMLButtonElement>('removeCodex'), async () => {
+    const msg = await call<string>('install_codex_hooks', { uninstall: true });
+    $('codexStatus').textContent = msg;
+    update(await call<Snapshot>('get_snapshot'));
+  }));
+  $('testWebhook')?.addEventListener('click', () => void busy($<HTMLButtonElement>('testWebhook'), async () => {
+    $('webhookError').hidden = true;
+    $('webhookUrl').removeAttribute('aria-invalid');
+    const url = field('webhookUrl').value.trim();
+    const msg = await call<string>('test_afk_webhook', { url });
+    $('webhookStatus').textContent = msg;
   }));
   $('refreshPresets')?.addEventListener('click', () => void busy($<HTMLButtonElement>('refreshPresets'), () => loadPresets(field('workspaceInput').value.trim())));
   $('openData').addEventListener('click', () => void busy($<HTMLButtonElement>('openData'), () => call('open_data_folder')));
@@ -683,6 +770,7 @@ if (surface === 'settings') {
     if (dx < 6 && dy < 6 && dt < 400 && !(e.target as Element).closest('button,select,input')) {
       character?.pet();
       sound.playPet();
+      spawnPetBurst(e.clientX, e.clientY);
     }
   });
 }

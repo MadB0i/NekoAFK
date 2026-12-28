@@ -101,6 +101,11 @@ export function kuroMarkup(): string {
         <img data-k="frustrated" class="kuro-layer" src="${frustratedSrc}" alt="" draggable="false" />
       </div>
     </div>
+    <div class="kuro-mood-fx" aria-hidden="true">
+      <span class="kuro-fx-zzz"><span>Z</span><span>z</span><span>z</span></span>
+      <span class="kuro-fx-alert">!</span>
+      <span class="kuro-fx-think"><span></span><span></span><span></span></span>
+    </div>
   </div>`;
 }
 
